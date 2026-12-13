@@ -65,6 +65,10 @@ The deployment includes the static site, Worker, and SQLite-backed `Apartment` D
 
 Microphones start off. You can listen without granting mic access. Voices pan with the view, sound muffled through walls and fade to silence at 8 metres. Microphone access needs localhost or HTTPS.
 
+Open **Voice settings** with the waveform button in the lobby, the arrow beside the mic, or **Settings → Voice settings**. Choose a microphone and adjust voice volume. Browsers that support speaker selection also show an output picker. Your device choices stay in this browser.
+
+**Test mic** shows your level privately. Close the panel to stop the test, then use the mic switch or press **M** in the apartment to talk. If a selected mic disconnects, the app waits for that device. Choose another input to switch immediately, or mute to cancel recovery. Voice connections retry automatically. **Reconnect** refreshes nearby calls without leaving the room.
+
 Audio uses peer-to-peer WebRTC. The Durable Object routes connection messages and player positions. It never receives microphone audio. By default, connections use STUN. Some networks need a TURN relay. To enable the optional [Cloudflare Realtime TURN service](https://developers.cloudflare.com/realtime/turn/generate-credentials/), configure both Worker secrets after deployment.
 
 ```sh

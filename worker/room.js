@@ -109,10 +109,23 @@ export class Room {
         this.broadcast(socket, { type: 'wave', id })
         break
       }
+      case 'retry':
       case 'signal': {
         if (!Number.isInteger(msg.to) || !msg.call || member.calls[msg.to] !== msg.call) return
         for (const peer of this.members.values()) {
           if (peer.player.id !== msg.to) continue
+          if (msg.type === 'retry') {
+            const now = Date.now()
+            if (peer.calls[id] !== msg.call || !(player.mic || peer.player.mic)) return
+            if (Math.hypot(player.x - peer.player.x, player.z - peer.player.z) >= voiceRange + 2) return
+            member.retries ??= new WeakMap()
+            if (now - (member.retries.get(peer) ?? 0) < 1500) return
+            member.retries.set(peer, now)
+            this.connect(member, peer)
+            remember(member)
+            remember(peer)
+            return
+          }
           send(peer.socket, { type: 'signal', id, call: msg.call, data: msg.data })
           return
         }
@@ -146,6 +159,15 @@ export class Room {
     if (distance) this.updateCalls(member)
   }
 
+  connect(member, peer) {
+    const a = member.player.id,
+      b = peer.player.id
+    const call = crypto.randomUUID()
+    member.calls[b] = peer.calls[a] = call
+    send(member.socket, { type: 'call', id: b, call, offer: true })
+    send(peer.socket, { type: 'call', id: a, call, offer: false })
+  }
+
   // A pair negotiates only when someone has a live mic. Connect before
   // voices become audible, with extra slack on exit to avoid ICE churn.
   updateCalls(member) {
@@ -158,10 +180,7 @@ export class Room {
         (a.mic || b.mic) && Math.hypot(a.x - b.x, a.z - b.z) < voiceRange + (active ? 2 : 1)
       if (connect === Boolean(active)) continue
       if (connect) {
-        const call = crypto.randomUUID()
-        member.calls[b.id] = peer.calls[a.id] = call
-        send(member.socket, { type: 'call', id: b.id, call, offer: true })
-        send(peer.socket, { type: 'call', id: a.id, call, offer: false })
+        this.connect(member, peer)
       } else {
         delete member.calls[b.id]
         delete peer.calls[a.id]

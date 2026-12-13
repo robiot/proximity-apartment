@@ -16,7 +16,23 @@ export class ApartmentClient {
     this.handlers = handlers
     window.addEventListener('online', () => {
       if (this.active && !this.socket) this.connect()
+      else this.ping()
     })
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.ping()
+    })
+  }
+
+  // Timers pause while a phone sleeps. Give the room a chance to reply
+  // on wake before tearing down otherwise healthy voice connections.
+  ping() {
+    if (!this.online) return
+    const socket = this.socket
+    this.send('ping')
+    clearTimeout(this.pingTimeout)
+    this.pingTimeout = setTimeout(() => {
+      if (socket === this.socket && !document.hidden) socket.close()
+    }, 10000)
   }
 
   join(profile) {
@@ -42,7 +58,10 @@ export class ApartmentClient {
     }
     socket.onmessage = (event) => {
       if (socket !== this.socket) return
-      this.received = Date.now()
+      if (this.pingTimeout) {
+        clearTimeout(this.pingTimeout)
+        this.pingTimeout = null
+      }
       if (event.data === 'pong') return
       if (event.data instanceof ArrayBuffer) {
         const pose = unpackPose(event.data)
@@ -55,10 +74,7 @@ export class ApartmentClient {
         this.online = true
         this.retries = 0
         this.position = msg.player
-        this.keepAlive = setInterval(() => {
-          if (Date.now() - this.received > 75000) socket.close()
-          else this.send('ping')
-        }, 25000)
+        this.keepAlive = setInterval(() => this.ping(), 25000)
       }
       this.handlers.message(msg)
     }
@@ -109,6 +125,7 @@ export class ApartmentClient {
     this.socket = null
     this.online = false
     clearInterval(this.keepAlive)
+    clearTimeout(this.pingTimeout)
     clearTimeout(this.timeout)
     clearTimeout(this.retryTimer)
     clearTimeout(this.flushTimer)

@@ -58,19 +58,24 @@
               required
             />
           </label>
-          <button
-            type="button"
-            id="startMic"
-            role="switch"
-            aria-checked="false"
-            aria-label="Join with microphone on"
-          >
-            <i data-lucide="mic-off"></i>
-            <span
-              ><strong id="startState">Microphone off</strong><small>Proximity voice chat</small></span
+          <div id="lobbyVoice">
+            <button
+              type="button"
+              id="startMic"
+              role="switch"
+              aria-checked="false"
+              aria-label="Join with microphone on"
             >
-            <span class="switch"></span>
-          </button>
+              <i data-lucide="mic-off"></i>
+              <span
+                ><strong id="startState">Microphone off</strong><small>Proximity voice chat</small></span
+              >
+              <span class="switch"></span>
+            </button>
+            <button type="button" id="startAudio" aria-label="Voice settings" title="Voice settings">
+              <i data-lucide="audio-lines"></i>
+            </button>
+          </div>
           <button id="enter" class="primary" disabled>
             <span id="enterLabel">Loading…</span><i data-lucide="arrow-right"></i>
           </button>
@@ -154,6 +159,7 @@
     </section>
     <div id="hud" hidden>
       <div id="connection" role="status" hidden>Reconnecting…</div>
+      <button id="resumeAudio" class="glass" hidden><i data-lucide="volume-2"></i>Resume audio</button>
       <div id="controlHint"></div>
       <div id="joystick" aria-label="Drag to walk"><div></div></div>
       <div id="dock" class="glass">
@@ -164,6 +170,9 @@
           title="Turn on microphone (M)"
         >
           <i data-lucide="mic-off"></i><span>Mic off</span>
+        </button>
+        <button id="micOptions" aria-label="Voice settings" title="Voice settings">
+          <i data-lucide="chevron-up"></i>
         </button>
         <button id="wave" aria-label="Wave" title="Wave (Space)"><i data-lucide="hand"></i></button>
         <button id="view" aria-label="First person" title="First person (V)">
@@ -250,6 +259,9 @@
             <button type="button" data-time="1"><i data-lucide="sunset"></i>Dusk</button>
             <button type="button" data-time="2"><i data-lucide="moon"></i>Night</button>
           </div>
+          <button type="button" id="settingsAudio">
+            <i data-lucide="audio-lines"></i>Voice settings<i data-lucide="chevron-right"></i>
+          </button>
           <button class="primary">Save</button>
         </form>
       </section>
@@ -260,6 +272,66 @@
       <section id="share" hidden>
         <input id="link" aria-label="Apartment link" readonly />
       </section>
+    </dialog>
+    <dialog id="voicePanel" aria-labelledby="voiceTitle">
+      <div class="panelHeading">
+        <h2 id="voiceTitle">Voice settings</h2>
+        <button id="closeAudio" class="round" aria-label="Close voice settings">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="micHeading">
+        <label for="micInput">Microphone</label>
+        <button
+          id="panelMic"
+          role="switch"
+          aria-label="Share microphone with nearby players"
+          aria-checked="false"
+          hidden
+        >
+          <span>Mic off</span><span class="switch"></span>
+        </button>
+      </div>
+      <div class="deviceSelect">
+        <i data-lucide="mic"></i>
+        <select id="micInput">
+          <option value="">System default</option>
+        </select>
+        <i data-lucide="chevron-down"></i>
+      </div>
+      <div class="meterRow">
+        <div
+          id="micLevel"
+          role="meter"
+          aria-label="Microphone level"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <div></div>
+        </div>
+        <button id="voiceAction">Test mic</button>
+      </div>
+      <p id="micHint" role="status"></p>
+      <div id="speakerChoice" hidden>
+        <label for="speakerOutput">Speakers</label>
+        <div class="deviceSelect">
+          <i data-lucide="volume-2"></i>
+          <select id="speakerOutput">
+            <option value="">System default</option>
+          </select>
+          <i data-lucide="chevron-down"></i>
+        </div>
+      </div>
+      <div class="volumeRow">
+        <label for="voiceVolume">Voice volume</label
+        ><output for="voiceVolume" id="volumeValue">100%</output>
+      </div>
+      <input id="voiceVolume" type="range" min="0" max="100" value="100" />
+      <div id="callRow" hidden>
+        <span id="callState" role="status"></span>
+        <button id="retryVoice"><i data-lucide="rotate-ccw"></i>Reconnect</button>
+      </div>
     </dialog>
     <div id="toast" class="glass" role="status" hidden></div>
     <script type="module" src="/src/main.js"></script>

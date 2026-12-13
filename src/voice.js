@@ -1,13 +1,8 @@
+import { Microphone } from './microphone.js'
 import { acoustics } from './acoustics.js'
 import { voiceRange } from './world.js'
 
 const fallback = [{ urls: 'stun:stun.cloudflare.com:3478' }]
-
-function stopTrack(track) {
-  if (!track) return
-  track.onended = null
-  track.stop()
-}
 
 function analyser(context, stream) {
   const source = context.createMediaStreamSource(stream)
@@ -18,12 +13,14 @@ function analyser(context, stream) {
   let until = 0
   return {
     source,
-    active() {
+    sample() {
       meter.getFloatTimeDomainData(buffer)
       let power = 0
       for (const sample of buffer) power += sample * sample
-      if (power / buffer.length > 0.0002) until = performance.now() + 180
-      return until > performance.now()
+      const rms = Math.sqrt(power / buffer.length)
+      if (rms > 0.011) until = performance.now() + 330
+      this.active = until > performance.now()
+      return Math.min(1, Math.sqrt(rms * 3))
     },
     dispose() {
       source.disconnect()
@@ -35,14 +32,20 @@ function analyser(context, stream) {
 export class VoiceChat {
   peers = new Map()
   muted = new Set()
-  micRequest = 0
+  volume = 1
+  speaker = ''
+  testing = false
+  track = null
+  pending = false
   constructor(send, ui) {
     this.send = send
     this.ui = ui
+    this.input = new Microphone(() => this.inputChanged())
   }
 
   // Called on the join gesture, including for listeners without a microphone.
   open() {
+    if (this.context) return this.resume()
     if (!window.AudioContext || !window.RTCPeerConnection) {
       this.ui.notify('Voice chat isn’t available in this browser.')
       return
@@ -56,8 +59,16 @@ export class VoiceChat {
       mix.ratio.value = 14
       mix.attack.value = 0.003
       mix.release.value = 0.16
-      mix.connect(context.destination)
+      const output = (this.output = context.createGain())
+      output.gain.value = this.volume
+      mix.connect(output).connect(context.destination)
+      context.onstatechange = () => {
+        if (context !== this.context) return
+        this.ui.suspended?.(context.state !== 'running')
+        if (context.state === 'interrupted' && !document.hidden) this.resume()
+      }
       this.resume()
+      if (this.speaker) this.selectSpeaker(this.speaker)
     } catch {
       this.context?.close()
       this.context = null
@@ -66,91 +77,140 @@ export class VoiceChat {
   }
 
   resume() {
-    if (this.context && this.context.state !== 'running')
-      this.context.resume().catch(() => this.ui.notify('Tap the apartment to hear voices.'))
+    const context = this.context
+    if (!context || context.state === 'closed') return
+    if (context.state !== 'running') {
+      context
+        .resume()
+        .then(() => {
+          if (this.context === context) this.ui.suspended?.(context.state !== 'running')
+        })
+        .catch(() => {})
+      this.ui.suspended?.(true)
+    }
+    for (const peer of this.peers.values()) {
+      if (peer.audio?.paused) peer.audio.play().catch(() => {})
+    }
   }
 
-  async microphone(on) {
-    const request = ++this.micRequest
-    if (!on) {
-      this.pending = false
-      stopTrack(this.track)
-      this.track = null
-      this.localMeter?.dispose()
-      this.localMeter = null
-      this.ui.speaking(0, false)
-      this.updateMic()
+  wake() {
+    this.resume()
+    this.input.retryNow()
+    for (const peer of this.peers.values()) this.checkConnection(peer)
+  }
+
+  setVolume(value) {
+    this.volume = Math.min(1, Math.max(0, value))
+    if (this.output) this.output.gain.setTargetAtTime(this.volume, this.context.currentTime, 0.02)
+  }
+
+  async selectSpeaker(device) {
+    const context = this.context
+    if (!context) {
+      this.speaker = device
       return
     }
-    if (this.track) return
-    if (!this.context || !navigator.mediaDevices?.getUserMedia) {
+    try {
+      await context.setSinkId(device)
+      if (context === this.context) this.speaker = device
+    } catch {
+      if (context !== this.context) return
+      this.speaker = context.sinkId || ''
+      this.ui.notify('Couldn’t use that speaker. Check your audio output.')
+    }
+  }
+
+  microphone(on, testing = false) {
+    if (!on) {
+      this.testing = false
+      return this.input.stop()
+    }
+    if (this.input.wanted) return
+    if (!this.context || !this.input.media?.getUserMedia) {
       this.ui.notify(
         window.isSecureContext ? 'Microphone unavailable.' : 'Voice needs HTTPS or localhost.',
       )
       return
     }
     this.resume()
-    this.pending = true
-    this.ui.mic(false, true)
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      })
-      const track = stream.getAudioTracks()[0]
-      if (this.micRequest !== request) return stopTrack(track)
-      this.track = track
-      this.localMeter = analyser(this.context, stream)
-      track.onended = () => {
-        this.microphone(false)
-        this.ui.notify('Microphone disconnected.')
-      }
-    } catch (error) {
-      if (request !== this.micRequest) return
-      stopTrack(this.track)
-      this.track = null
-      this.ui.notify(
-        error.name === 'NotAllowedError'
-          ? 'Allow microphone access to talk.'
-          : 'Check your microphone and try again.',
-      )
-    }
-    this.pending = false
-    this.updateMic()
+    this.testing = testing
+    return this.input.start()
   }
 
-  updateMic() {
-    const on = !!this.track
-    this.ui.mic(on, false)
-    this.send({ type: 'mic', on })
-    for (const peer of this.peers.values()) this.updateSender(peer)
-    this.monitor()
+  inputChanged() {
+    const input = this.input
+    if (this.meterTrack !== input.track) {
+      this.localMeter?.dispose()
+      this.localMeter = null
+      this.meterTrack = input.track
+      if (input.track) {
+        try {
+          this.localMeter = analyser(this.context, new MediaStream([input.track]))
+        } catch {
+          // A missing level display must not break outgoing speech.
+        }
+      }
+      this.ui.speaking(0, false)
+      this.ui.level?.(0)
+      this.monitor()
+    }
+    // A private test has no outbound track, including for an existing call.
+    const next = this.testing ? null : input.track
+    this.pending = !this.testing && input.wanted && !next
+    if (next !== this.track) {
+      const hadTrack = !!this.track
+      this.track = next
+      for (const peer of this.peers.values()) this.updateSender(peer)
+      if (hadTrack !== !!next) this.send({ type: 'mic', on: !!next })
+    }
+    if (!input.wanted) this.testing = false
+    this.ui.mic(!!this.track, this.pending)
   }
 
   monitor() {
     clearInterval(this.interval)
-    if (!this.track && !this.peers.size) return
+    if (!this.input.track && !this.peers.size) return
     this.interval = setInterval(() => {
-      if (this.localMeter) this.ui.speaking(0, this.localMeter.active())
+      if (this.input.track?.readyState === 'ended') this.input.recover(this.input.track)
+      if (this.localMeter) {
+        const level = this.localMeter.sample()
+        this.ui.level?.(level)
+        this.ui.speaking(0, !!this.track && this.localMeter.active)
+      }
       for (const [id, p] of this.peers) {
-        const speaking = !!p.meter && p.volume > 0 && p.meter.active()
+        if (p.volume > 0) p.meter?.sample()
+        const speaking = !!p.meter && p.volume > 0 && !!p.meter.active
         if (speaking !== p.speaking) {
           p.speaking = speaking
           this.ui.speaking(id, speaking)
         }
       }
-    }, 85)
+    }, 75)
   }
 
   updateSender(peer) {
-    const active = peer.inRange ? this.track : null
     const sender = peer.pc?.getSenders()[0]
-    if (sender && sender.track !== (active ?? null)) {
-      sender.replaceTrack(active ?? null).catch(() => this.failed(peer))
+    if (!sender) return
+    // replaceTrack is asynchronous. Reconcile the latest intent after each
+    // completion, even if we crossed the distance boundary twice meanwhile.
+    peer.desired = peer.inRange ? this.track : null
+    if (peer.sending) return peer.sending
+    if (sender.track === peer.desired) return
+    peer.sending = this.replaceSender(peer, sender)
+    return peer.sending
+  }
+
+  async replaceSender(peer, sender) {
+    try {
+      while (!peer.closed && sender.track !== peer.desired) {
+        const next = peer.desired
+        await sender.replaceTrack(next)
+        if (sender.track !== next) throw new Error('Could not attach microphone')
+      }
+    } catch {
+      this.retryCall(peer, 800, true)
+    } finally {
+      peer.sending = null
     }
   }
 
@@ -166,11 +226,16 @@ export class VoiceChat {
         this.updateSender(p)
       }
       p.volume = this.muted.has(id) ? 0 : gain
+      p.expectAudio = inRange && !!other.mic
+      this.watchReceiver(p)
       if (!p.gain) continue
       const at = this.context.currentTime
-      p.gain.gain.setTargetAtTime(p.volume, at, 0.05)
-      p.pan.pan.setTargetAtTime(pan, at, 0.055)
-      p.filter.frequency.setTargetAtTime(cutoff, at, 0.075)
+      if (p.lastGain !== p.volume) p.gain.gain.setTargetAtTime(p.volume, at, 0.05)
+      if (p.lastPan !== pan) p.pan.pan.setTargetAtTime(pan, at, 0.055)
+      if (p.lastCutoff !== cutoff) p.filter.frequency.setTargetAtTime(cutoff, at, 0.075)
+      p.lastGain = p.volume
+      p.lastPan = pan
+      p.lastCutoff = cutoff
     }
   }
 
@@ -181,13 +246,20 @@ export class VoiceChat {
   }
 
   audio(peer, track) {
+    if (peer.receiving === track) return
+    if (peer.receiving) this.detachAudio(peer)
     const stream = new MediaStream([track])
     // Keep a muted media element attached for browsers that gate inbound
     // MediaStream playout. All audible output goes through the spatial mix.
     const audio = (peer.audio = new Audio())
     audio.muted = true
     audio.autoplay = true
+    audio.playsInline = true
     audio.srcObject = stream
+    audio.play().catch(() => {})
+    peer.receiving = track
+    track.onmute = track.onunmute = () => this.watchReceiver(peer)
+    track.onended = () => this.retryCall(peer, 800, true)
     const context = this.context
     const meter = (peer.meter = analyser(context, stream))
     const filter = (peer.filter = context.createBiquadFilter())
@@ -198,6 +270,18 @@ export class VoiceChat {
     const pan = (peer.pan = context.createStereoPanner())
     meter.source.connect(filter).connect(gain).connect(pan).connect(this.mix)
     this.ui.refresh()
+  }
+
+  detachAudio(peer) {
+    clearTimeout(peer.stalled)
+    peer.stalled = null
+    if (peer.receiving) peer.receiving.onmute = peer.receiving.onunmute = peer.receiving.onended = null
+    if (peer.audio) peer.audio.srcObject = null
+    peer.meter?.dispose()
+    peer.gain?.disconnect()
+    peer.pan?.disconnect()
+    peer.filter?.disconnect()
+    peer.lastGain = peer.lastPan = peer.lastCutoff = undefined
   }
 
   configure() {
@@ -220,6 +304,9 @@ export class VoiceChat {
     if (!this.context) return
     if (msg.type === 'end') return this.end(msg.id)
     if (msg.type === 'call') {
+      const previous = this.peers.get(msg.id)
+      if (previous?.call === msg.call) return
+      const attempts = previous ? previous.attempts + 1 : 0
       this.end(msg.id)
       const peer = {
         id: msg.id,
@@ -228,11 +315,12 @@ export class VoiceChat {
         candidates: [],
         inRange: false,
         volume: 0,
-        restarts: 0,
+        attempts,
       }
       this.peers.set(msg.id, peer)
       this.monitor()
-      peer.queue = this.startPeer(peer).catch(() => this.failed(peer))
+      this.checkConnection(peer)
+      peer.queue = this.startPeer(peer).catch(() => this.retryCall(peer, 1200, true))
       this.ui.refresh()
       return
     }
@@ -240,7 +328,9 @@ export class VoiceChat {
     if (!peer || msg.call !== peer.call) return
     // Keep SDP and trickled candidates in relay order, even if gathering
     // starts while the other side is still waiting for TURN configuration.
-    peer.queue = peer.queue.then(() => this.receive(peer, msg.data)).catch(() => this.failed(peer))
+    peer.queue = peer.queue
+      .then(() => this.receive(peer, msg.data))
+      .catch(() => this.retryCall(peer, 1200, true))
   }
 
   signal(peer, data) {
@@ -256,23 +346,20 @@ export class VoiceChat {
       if (candidate) this.signal(peer, { candidate })
     }
     pc.ontrack = ({ track }) => {
-      if (track.kind === 'audio' && !peer.meter) this.audio(peer, track)
+      if (!peer.closed && track.kind === 'audio') this.audio(peer, track)
     }
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') peer.restarts = 0
-      if (pc.connectionState === 'failed') this.failed(peer)
-    }
+    pc.onconnectionstatechange = pc.oniceconnectionstatechange = () => this.checkConnection(peer)
     if (peer.offer) {
       pc.addTransceiver('audio', { direction: 'sendrecv' })
-      this.updateSender(peer)
+      await this.updateSender(peer)
       await this.offer(peer)
     }
   }
 
-  async offer(peer) {
+  async offer(peer, iceRestart = false) {
     const pc = peer.pc
     if (pc.signalingState !== 'stable') return
-    await pc.setLocalDescription(await pc.createOffer({ iceRestart: peer.restarts > 0 }))
+    await pc.setLocalDescription(await pc.createOffer({ iceRestart }))
     this.signal(peer, { description: pc.localDescription })
   }
 
@@ -280,8 +367,7 @@ export class VoiceChat {
     const { pc } = peer
     if (!pc || this.peers.get(peer.id) !== peer) return
     if (data?.restart && peer.offer) {
-      peer.restarts++
-      return this.offer(peer)
+      return this.offer(peer, true)
     }
     if (data?.description) {
       if (data.description.type !== (peer.offer ? 'answer' : 'offer')) return
@@ -290,46 +376,89 @@ export class VoiceChat {
         const transceiver = pc.getTransceivers().find((t) => t.receiver.track.kind === 'audio')
         if (!transceiver) return
         transceiver.direction = 'sendrecv'
-        this.updateSender(peer)
+        await this.updateSender(peer)
         await pc.setLocalDescription(await pc.createAnswer())
         this.signal(peer, { description: pc.localDescription })
       }
-      for (const candidate of peer.candidates) await pc.addIceCandidate(candidate)
+      for (const candidate of peer.candidates) await pc.addIceCandidate(candidate).catch(() => {})
       peer.candidates.length = 0
     } else if (data?.candidate) {
-      if (pc.remoteDescription) await pc.addIceCandidate(data.candidate)
+      if (pc.remoteDescription) await pc.addIceCandidate(data.candidate).catch(() => {})
       else if (peer.candidates.length < 48) peer.candidates.push(data.candidate)
     }
   }
 
-  failed(peer) {
-    if (this.peers.get(peer.id) !== peer || peer.timer) return
-    if (peer.restarts >= 2 || !peer.pc) {
-      this.end(peer.id)
-      this.ui.notify('Voice connection failed. Rejoin to retry.')
-      return
+  watchReceiver(peer) {
+    // Remote tracks can legitimately be muted when a player steps away.
+    // Only recover prolonged stalls while their mic is on and nearby.
+    if (peer.closed || !peer.connected || !peer.expectAudio || !peer.receiving?.muted) {
+      clearTimeout(peer.stalled)
+      peer.stalled = null
+    } else if (!peer.stalled) {
+      peer.stalled = setTimeout(() => {
+        peer.stalled = null
+        this.retryCall(peer, 0, true)
+      }, 7000)
     }
-    peer.restarts++
+  }
+
+  checkConnection(peer) {
+    if (peer.closed) return
+    const pc = peer.pc
+    const state = pc?.connectionState,
+      ice = pc?.iceConnectionState
+    const failed = state === 'failed' || ice === 'failed' || state === 'closed' || ice === 'closed'
+    const disconnected = state === 'disconnected' || ice === 'disconnected'
+    peer.connected =
+      !failed && !disconnected && (state === 'connected' || ice === 'connected' || ice === 'completed')
+    this.watchReceiver(peer)
+    if (peer.connected) {
+      peer.attempts = 0
+      if (!peer.forced) {
+        clearTimeout(peer.timer)
+        peer.timer = null
+      }
+    } else this.retryCall(peer, failed ? 900 : disconnected ? 3500 : 15000)
+    this.ui.connection?.()
+  }
+
+  retryCall(peer, delay, forced = false) {
+    if (this.peers.get(peer.id) !== peer) return
+    // Recover both halves with one new call ID. The room rejects stale
+    // requests if the other peer has already requested a replacement.
+    const wait = Math.max(delay, Math.min(30000, peer.attempts ? 1000 * 2 ** peer.attempts : 0))
+    if (peer.timer && peer.retryAt <= Date.now() + wait && !forced) return
+    clearTimeout(peer.timer)
+    peer.forced = forced
+    peer.retryAt = Date.now() + wait
     peer.timer = setTimeout(() => {
       peer.timer = null
-      if (peer.offer) this.offer(peer).catch(() => this.failed(peer))
-      else this.signal(peer, { restart: true })
-    }, 900)
+      peer.forced = false
+      if (this.peers.get(peer.id) !== peer) return
+      if (peer.attempts === 1) this.ui.notify('Voice is having trouble connecting. Retrying…')
+      this.send({ type: 'retry', to: peer.id, call: peer.call })
+      this.retryCall(peer, 15000, true)
+    }, wait)
+  }
+
+  reconnect() {
+    this.wake()
+    for (const peer of this.peers.values()) {
+      this.send({ type: 'retry', to: peer.id, call: peer.call })
+    }
   }
 
   end(id) {
     const p = this.peers.get(id)
     if (!p) return
     this.peers.delete(id)
+    p.closed = true
     clearTimeout(p.timer)
+    this.detachAudio(p)
     p.pc?.close()
-    if (p.audio) p.audio.srcObject = null
-    p.meter?.dispose()
-    p.gain?.disconnect()
-    p.pan?.disconnect()
-    p.filter?.disconnect()
     this.ui.speaking(id, false)
     this.monitor()
+    this.ui.connection?.()
   }
 
   reset() {
@@ -344,6 +473,9 @@ export class VoiceChat {
     this.microphone(false)
     this.mix?.disconnect()
     this.mix = null
+    this.output?.disconnect()
+    this.output = null
+    this.ui.suspended?.(false)
     this.context?.close()
     this.context = null
   }

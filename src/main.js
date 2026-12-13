@@ -28,6 +28,10 @@ import {
   ScanFace,
   Undo2,
   Redo2,
+  AudioLines,
+  ChevronUp,
+  ChevronRight,
+  ChevronDown,
   Footprints,
   Activity,
   Minus,
@@ -42,6 +46,7 @@ import { colors, profile, badgeColor } from './protocol.js'
 import { defaults, validLook, decodeLook, encodeLook, palettes } from './human/settings.js'
 import { ApartmentClient, roomURL } from './client.js'
 import { VoiceChat } from './voice.js'
+import { AudioSettings } from './audio-settings.js'
 import { roomAt } from './apartment/layout.js'
 import { FloorMap } from './map.js'
 import { stats } from './stats.js'
@@ -49,6 +54,12 @@ import { stats } from './stats.js'
 createIcons({
   icons: {
     UserRound,
+    AudioLines,
+    ChevronUp,
+    ChevronRight,
+    ChevronDown,
+    Volume2,
+    Mic,
     MicOff,
     CircleHelp,
     ArrowRight,
@@ -95,9 +106,25 @@ const client = new ApartmentClient({ message, move: (pose) => game.receive(pose)
 const voice = new VoiceChat((data) => client.send(data), {
   mic: micState,
   speaking,
-  notify,
+  notify: (message) => {
+    if ($('voicePanel').open) {
+      $('micHint').textContent = message
+      $('micHint').classList.add('issue')
+    } else notify(message)
+  },
+  suspended: (paused) => {
+    $('resumeAudio').hidden = !paused
+  },
+  level: (value) => audioSettings.level(value),
+  connection: () => audioSettings.connection(),
   refresh: spatialize,
 })
+const audioSettings = new AudioSettings(
+  voice,
+  () => !!game?.player,
+  notify,
+  () => game?.controls.reset(),
+)
 let game,
   chosenTime = 1,
   startMic = false,
@@ -306,6 +333,7 @@ function joining(pending) {
   $('enter').disabled = pending
   $('name').disabled = pending
   $('startMic').disabled = pending
+  $('startAudio').disabled = pending
   for (const id of ['robot', 'human', 'customize']) $(id).disabled = pending
   $('enterLabel').textContent = pending ? 'Joining…' : 'Enter apartment'
 }
@@ -339,6 +367,7 @@ function hud(playing) {
 }
 function leave() {
   client.disconnect()
+  audioSettings.close()
   voice.close()
   hud(false)
   game.leave()
@@ -364,6 +393,9 @@ function interrupted() {
 
 function micState(on, pending) {
   const button = $('mic')
+  const paused = voice.input.track?.muted && on
+  const waiting = pending && !voice.input.pending
+  button.classList.toggle('paused', !!(paused || waiting))
   button.setAttribute('aria-pressed', on)
   action(
     button,
@@ -371,7 +403,16 @@ function micState(on, pending) {
     pending ? 'Cancel' : on ? 'Mute microphone (M)' : 'Turn on microphone (M)',
   )
   button.firstElementChild.replaceWith(icon(on ? Mic : MicOff))
-  button.lastElementChild.textContent = pending ? 'Cancel' : on ? 'Mic on' : 'Mic off'
+  button.lastElementChild.textContent = waiting
+    ? 'Retrying'
+    : paused
+      ? 'Paused'
+      : pending
+        ? 'Cancel'
+        : on
+          ? 'Mic on'
+          : 'Mic off'
+  audioSettings.changed()
   if (game?.player) {
     game.player.mic = on
     updatePlayers()
@@ -539,6 +580,7 @@ function message(msg) {
       if (!peer) break
       peer.mic = msg.on
       playerLabel(peer)
+      spatialize()
       updatePlayers()
       break
     case 'wave':
@@ -559,7 +601,7 @@ function message(msg) {
 }
 
 function command(code) {
-  if (game.studio) return
+  if (game.studio || $('voicePanel').open) return
   if (code === '?') {
     if (dialog.open) dialog.close()
     else $('help').click()

@@ -180,7 +180,7 @@ export class Game {
       document.getElementById('viewport'),
       document.getElementById('joystick'),
       {
-        enabled: () => this.player && !document.querySelector('dialog').open,
+        enabled: () => this.player && !document.querySelector('dialog[open]'),
         wake: this.wake,
         command: handlers.command,
         touch: handlers.touch,
