@@ -108,10 +108,10 @@ export class Editor {
       this.importFile(e.dataTransfer.files[0])
     }
     $('exportLook').onclick = () => {
-      const look = project($('name').value.trim() || 'Strandvägen', this.draft)
+      const look = project($('name').value.trim(), this.draft)
       download(
         new Blob([JSON.stringify(look, null, 2)], { type: 'application/json' }),
-        'Strandvagen.json',
+        'Astra House.json',
       )
     }
     window.addEventListener('keydown', (e) => {

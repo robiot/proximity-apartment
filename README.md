@@ -1,4 +1,4 @@
-# Strandvägen
+# Astra House
 
 [Open the live apartment](https://strandvagen-multiplayer.robiot.workers.dev/) · Select **Invite** to copy the link for friends. Anyone with the link can join.
 

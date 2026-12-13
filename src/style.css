@@ -191,6 +191,7 @@ h2 {
 }
 h1 {
   font-size: clamp(74px, 7.1vw, 126px);
+  white-space: nowrap;
   letter-spacing: -0.03em;
   margin: 16px 0 38px;
   text-shadow: 0 3px 28px #21150a30;

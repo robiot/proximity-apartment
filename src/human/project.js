@@ -1,9 +1,7 @@
 import { keys, readModel } from './settings.js'
 
-const defaultTitle = 'Strandvägen'
-
 export function project(title, model) {
-  return { formaVersion: 1, title, model }
+  return { formaVersion: 1, title: title || 'Astra House', model }
 }
 
 // Read only Forma's saved parameters. A GLB's mesh, buffers, URIs and any
@@ -30,7 +28,7 @@ export async function readProject(file) {
   if (record?.formaVersion !== 1 || !keys.every((k) => Number.isFinite(record?.model?.[k])))
     throw new Error('Unknown project')
   const title = typeof record.title === 'string' ? record.title.trim().slice(0, 48) : ''
-  return project(title || defaultTitle, readModel(record.model))
+  return project(title, readModel(record.model))
 }
 
 export function download(blob, filename) {

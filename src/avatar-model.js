@@ -205,7 +205,7 @@ export function buildAvatar() {
     )
     block(metal, 0.053 * s, 0.286 + s * 0.022, 0.17, 0.013, 0.028, 0.013, 0.005)
   }
-  // A miniature embroidered Strandvägen arch.
+  // A miniature embroidered Astra House arch.
   const arch = []
   const front = (x) => 0.172 - 0.3 * x
   for (let i = 0; i <= 12; i++) {
