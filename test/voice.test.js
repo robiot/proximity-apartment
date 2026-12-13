@@ -262,3 +262,28 @@ test('transient disconnects get a grace period and ended calls cancel all recove
     voice.reset()
   }
 })
+
+test('mouth levels follow live speech only and reset on mute, private test or leaving range', () => {
+  const events = []
+  const voice = new VoiceChat(() => {}, { speaking: (...event) => events.push(event) })
+  voice.localMeter = { active: true, sample: () => 0.42 }
+  voice.track = { muted: false }
+  const peer = { volume: 0.6, expectAudio: true, meter: { active: true, sample: () => 0.57 } }
+  voice.peers.set(9, peer)
+  voice.sampleLevels()
+  assert.deepEqual(events.splice(0), [
+    [0, true, 0.42],
+    [9, true, 0.57],
+  ])
+  voice.track.muted = true
+  peer.volume = 0
+  voice.sampleLevels()
+  assert.deepEqual(events.splice(0), [
+    [0, false, 0],
+    [9, false, 0],
+  ])
+  voice.testing = true
+  voice.track = null
+  voice.sampleLevels()
+  assert.deepEqual(events.splice(0), [[0, false, 0]])
+})

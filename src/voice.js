@@ -170,22 +170,24 @@ export class VoiceChat {
   monitor() {
     clearInterval(this.interval)
     if (!this.input.track && !this.peers.size) return
-    this.interval = setInterval(() => {
-      if (this.input.track?.readyState === 'ended') this.input.recover(this.input.track)
-      if (this.localMeter) {
-        const level = this.localMeter.sample()
-        this.ui.level?.(level)
-        this.ui.speaking(0, !!this.track && this.localMeter.active)
-      }
-      for (const [id, p] of this.peers) {
-        if (p.volume > 0) p.meter?.sample()
-        const speaking = !!p.meter && p.volume > 0 && !!p.meter.active
-        if (speaking !== p.speaking) {
-          p.speaking = speaking
-          this.ui.speaking(id, speaking)
-        }
-      }
-    }, 75)
+    this.interval = setInterval(() => this.sampleLevels(), 75)
+  }
+
+  sampleLevels() {
+    if (this.input.track?.readyState === 'ended') this.input.recover(this.input.track)
+    if (this.localMeter) {
+      const level = this.localMeter.sample()
+      this.ui.level?.(level)
+      const active = !!this.track && !this.track.muted && this.localMeter.active
+      this.ui.speaking(0, active, active ? level : 0)
+    }
+    for (const [id, p] of this.peers) {
+      const audible = p.volume > 0 && p.expectAudio && !p.receiving?.muted
+      const level = audible ? p.meter?.sample() : 0
+      const speaking = !!(audible && p.meter?.active)
+      if (speaking || p.speaking) this.ui.speaking(id, speaking, speaking ? level : 0)
+      p.speaking = speaking
+    }
   }
 
   updateSender(peer) {

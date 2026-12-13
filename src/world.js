@@ -1,4 +1,4 @@
-import { bounds, canStand } from './apartment/layout.js'
+import { balcony, bounds, canStand, fits } from './apartment/layout.js'
 import floor from './floor.json' with { type: 'json' }
 
 export const { width, height, scale } = floor
@@ -46,6 +46,16 @@ export function clearLine(a, b, wallsOnly = false) {
 export const walkSpeed = 1.75
 export const runSpeed = 3.25
 export const voiceRange = 8
+
+export function canThrow(a, b) {
+  return (
+    a.id !== b.id &&
+    fits(balcony, a.x, a.z, 0, 0.1) &&
+    fits(balcony, b.x, b.z, 0, 0.1) &&
+    Math.hypot(a.x - b.x, a.z - b.z) <= 1.65 &&
+    clearLine(a, b)
+  )
+}
 
 // In the salon, spaced to leave a route through the doorway.
 export const spawns = [

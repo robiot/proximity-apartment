@@ -28,6 +28,11 @@ export function badgeColor({ color, human }) {
 
 export const packetBytes = 8
 export const sendEvery = 1000 / 15
+// The order also defines the number shortcuts in the emote picker.
+export const emotes = ['wave', 'clap', 'dance', 'cheer', 'shrug', 'bow', 'flex', 'dab']
+export const emoteDelay = 450
+export const flightTime = 2100
+export const throwDelay = 3200
 const turns = 32768 / Math.PI
 
 // One fixed-size packet per moving player. The server supplies the sender ID.

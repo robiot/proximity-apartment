@@ -162,6 +162,24 @@
       <button id="resumeAudio" class="glass" hidden><i data-lucide="volume-2"></i>Resume audio</button>
       <div id="controlHint"></div>
       <div id="joystick" aria-label="Drag to walk"><div></div></div>
+      <button id="throw" hidden>
+        <i data-lucide="wind"></i><span>Throw <bdi></bdi></span><kbd>T</kbd>
+      </button>
+      <div id="returning" class="glass" role="status" hidden>Respawning…</div>
+      <div id="gestures" popover="auto" role="group" aria-labelledby="gesturesTitle">
+        <div class="panelHeading">
+          <h2 id="gesturesTitle">Emotes</h2>
+          <button
+            class="round"
+            aria-label="Close emotes"
+            popovertarget="gestures"
+            popovertargetaction="hide"
+          >
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <div id="emoteGrid"></div>
+      </div>
       <div id="dock" class="glass">
         <button
           id="mic"
@@ -174,7 +192,9 @@
         <button id="micOptions" aria-label="Voice settings" title="Voice settings">
           <i data-lucide="chevron-up"></i>
         </button>
-        <button id="wave" aria-label="Wave" title="Wave (Space)"><i data-lucide="hand"></i></button>
+        <button id="emotes" aria-label="Emotes" title="Emotes (G)" popovertarget="gestures">
+          <i data-lucide="smile-plus"></i>
+        </button>
         <button id="view" aria-label="First person" title="First person (V)">
           <i data-lucide="eye"></i>
         </button>
@@ -208,6 +228,10 @@
           <dd>M</dd>
           <dt>Wave</dt>
           <dd>Space</dd>
+          <dt>Emotes</dt>
+          <dd>G or 1–8</dd>
+          <dt>Throw</dt>
+          <dd>T on the balcony</dd>
           <dt>Switch view</dt>
           <dd>V or scroll</dd>
           <dt>Floor plan</dt>
@@ -224,6 +248,10 @@
           <dd>Tap the map</dd>
           <dt>Mute a player</dt>
           <dd>Tap the player count</dd>
+          <dt>Emotes</dt>
+          <dd>Tap the smiley</dd>
+          <dt>Throw</dt>
+          <dd>Stand close on the balcony</dd>
         </dl>
         <p>Voices fade with distance. Use headphones to prevent echo.</p>
         <details>

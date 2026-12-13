@@ -1,5 +1,6 @@
 import { Vector3, Quaternion, MathUtils } from 'three'
 import { walkSpeed, runSpeed } from '../world.js'
+import { poseGesture } from '../gestures.js'
 
 const { clamp, lerp, smoothstep } = MathUtils
 const PI = Math.PI
@@ -120,6 +121,18 @@ export class Gait {
     this.chest = links.get('chest').bone
     this.head = links.get('head').bone
     this.sides = [new Leg(links, 1), new Leg(links, -1)]
+    this.rig = {
+      chest: this.chest,
+      head: this.head,
+      sides: this.sides.map((side) => ({
+        s: side.sign,
+        arm: side.arm.bone,
+        elbow: side.forearm.bone,
+        hand: side.hand.bone,
+        thigh: side.thigh.bone,
+        knee: side.calf.bone,
+      })),
+    }
   }
   fit() {
     for (const side of this.sides) side.fit()
@@ -141,7 +154,7 @@ export class Gait {
     this.forward = (dx * sin + dz * cos) / length
     this.across = (dx * cos - dz * sin) / length
   }
-  pose(now, dt, distance, yaw, waveStart, preview = false, breath = 0) {
+  pose(now, dt, distance, yaw, waveStart, preview = false, breath = 0, gesture) {
     // The unplayed wave starts at -Infinity. Keep its sine terms finite.
     const age = clamp((now - waveStart) / 1000, 0, 1.5)
     const wave = age >= 0 && age < 1.5 ? smoothstep(age, 0, 0.32) * (1 - smoothstep(age, 1.12, 1.5)) : 0
@@ -171,6 +184,7 @@ export class Gait {
     hips.position.copy(this.hips.start)
     hips.position.x += sway * 0.033 * scale
     hips.position.y -= amount * (0.017 + 0.052 * Math.cos(t) ** 2 + 0.027 * run) * scale
+    if (gesture) hips.position.y -= gesture.dip * scale
     hips.rotation.set(0, -0.112 * swing, -0.034 * sway)
     let drop = 0
     for (const leg of this.sides)
@@ -196,6 +210,7 @@ export class Gait {
       -0.102 * swing + 0.072 * turn + 0.11 * wave,
       -0.013 * sway + 0.021 * breath,
     )
-    return amount > 0 || turn !== 0 || age < 1.5
+    poseGesture(this.rig, gesture, true)
+    return amount > 0 || turn !== 0 || age < 1.5 || !!gesture
   }
 }

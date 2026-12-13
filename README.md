@@ -33,18 +33,24 @@ Pick a hoodie for your robot, or choose **Human → Customize** to open the Form
 
 ## Controls
 
-| Action              | Controls                                           |
-| ------------------- | -------------------------------------------------- |
-| Walk                | WASD, ↑ ↓, tap the floor or drag the touch stick   |
-| Turn                | Drag the view, Q / E or ← →                        |
-| Run                 | Hold Shift                                         |
-| Walk to a room      | P or select the minimap, then choose a destination |
-| Switch view         | V or scroll                                        |
-| Toggle microphone   | M                                                  |
-| Mute one person     | Open the player count and select their speaker     |
-| Wave                | Space                                              |
-| Performance overlay | F                                                  |
-| Help                | ?                                                  |
+| Action              | Controls                                                   |
+| ------------------- | ---------------------------------------------------------- |
+| Walk                | WASD, ↑ ↓, tap the floor or drag the touch stick           |
+| Turn                | Drag the view, Q / E or ← →                                |
+| Run                 | Hold Shift                                                 |
+| Walk to a room      | P or select the minimap, then choose a destination         |
+| Switch view         | V or scroll                                                |
+| Toggle microphone   | M                                                          |
+| Mute one person     | Open the player count and select their speaker             |
+| Wave                | Space                                                      |
+| Emotes              | G or the smiley, then choose a pose. Use 1–8 for shortcuts |
+| Throw               | T or the named button near another player on the balcony   |
+| Performance overlay | F                                                          |
+| Help                | ?                                                          |
+
+Wave, clap, dance, cheer, shrug, bow, flex or dab while standing or walking. Both human and robot mouths move with nearby speech. Each browser uses its existing voice meters to animate the faces.
+
+On the balcony, move within 1.65 metres of another player to throw them over the railing. The button names the nearest eligible player. They respawn in the piano salon after about two seconds.
 
 Settings change your display name, hoodie or T-shirt color, and lighting. Other players see your name and outfit. Lighting is personal.
 

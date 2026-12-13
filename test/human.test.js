@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib'
 import { Group, Texture, Vector3 } from 'three'
 import { Character, createRig, fitRig } from '../src/human/character.js'
 import { unpack, withDetail } from '../src/human/data.js'
+import { gestureFrame, flightPose } from '../src/gestures.js'
 import { Gait } from '../src/human/gait.js'
 import { readStyles } from '../src/human/hair.js'
 import { project, readProject } from '../src/human/project.js'
@@ -17,7 +18,7 @@ import {
   palettes,
   validLook,
 } from '../src/human/settings.js'
-import { profile, packPose } from '../src/protocol.js'
+import { emotes, profile, packPose, flightTime } from '../src/protocol.js'
 import { runSpeed, walkSpeed } from '../src/world.js'
 
 function unpackFile(name) {
@@ -212,5 +213,76 @@ test('backwards and sideways movement are resolved relative to the facing direct
   for (let i = 0; i < 120; i++) {
     gait.pose(1000 + i * 16, 1 / 60, runSpeed / 60, Math.PI / 2, -Infinity)
     assert.ok(left.target.x > right.target.x)
+  }
+})
+
+test('emotes animate distinct poses, blend with walking and return to idle', () => {
+  const { root, links, gait } = rig(178)
+  const poses = new Set()
+  for (const name of emotes) {
+    gait.reset()
+    const action = { name, start: 0 }
+    for (const speed of [0, walkSpeed]) {
+      const frame = gestureFrame(action, 660)
+      assert.ok(frame)
+      assert.ok(gait.pose(660, 1 / 60, speed / 60, 0, name === 'wave' ? 0 : -Infinity, false, 0, frame))
+      root.updateMatrixWorld(true)
+      for (const { bone } of links.values())
+        assert.ok(bone.matrixWorld.elements.every(Number.isFinite), name)
+      if (!speed) poses.add(links.get('handR').bone.matrixWorld.elements.slice(12, 15).join(','))
+    }
+    assert.equal(gestureFrame(action, 5000), null)
+    for (let i = 0; i < 75; i++) gait.pose(5000 + i * 16, 1 / 60, 0, 0, -Infinity)
+    assert.equal(gait.pose(7000, 1 / 60, 0, 0, -Infinity), false)
+  }
+  assert.equal(poses.size, emotes.length)
+})
+
+test('face animation masks stay on the jaw and are shared across character proportions', () => {
+  const { maps, styles } = createAssets()
+  const one = new Character(data, maps, styles)
+  const two = new Character(data, maps, styles)
+  one.apply(defaults)
+  two.apply({ ...defaults, height: 205, lipSize: 100, smile: 0 })
+  const part = one.parts.find((p) => p.data.name === 'skin')
+  const jaw = part.mesh.geometry.getAttribute('jaw')
+  assert.equal(
+    jaw.array,
+    two.parts.find((p) => p.data.name === 'skin').mesh.geometry.getAttribute('jaw').array,
+  )
+  let moved = 0
+  for (let i = 0; i < jaw.count; i++) {
+    if (jaw.getX(i) === 0) continue
+    const k = part.data.render[i] * 3
+    const [x, y, z] = part.data.base.slice(k, k + 3)
+    assert.ok(Math.abs(x) < 0.078 && y > 1.46 && y < 1.568 && z > 0.035)
+    moved++
+  }
+  assert.ok(moved > 100)
+  one.materials.speech.value = 1
+  assert.equal(two.materials.speech.value, 0)
+  one.dispose()
+  two.dispose()
+  styles.dispose()
+})
+
+test('the flight clears the outer railing before dropping below the balcony', () => {
+  for (const height of [1.5, 1.77, 2.05]) {
+    for (const start of [-6.075, -5.2, -3.825]) {
+      const first = flightPose(0, height)
+      assert.equal(first.y, 0)
+      let crossed = false
+      for (let ms = 0; ms < flightTime; ms += 5) {
+        const { y, z, pitch, roll } = flightPose(ms, height)
+        const centre = start + z + height * 0.52 * Math.sin(pitch) * Math.cos(roll)
+        if (centre > -6.3) continue
+        const lowest = y + Math.min(0, height * Math.cos(pitch) * Math.cos(roll))
+        assert.ok(lowest > 1.14)
+        crossed = true
+        break
+      }
+      assert.ok(crossed)
+      assert.ok(flightPose(flightTime, height).y < -2)
+    }
   }
 })

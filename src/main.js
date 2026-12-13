@@ -14,6 +14,8 @@ import {
   X,
   Users,
   Hand,
+  SmilePlus,
+  Wind,
   Eye,
   LogOut,
   Settings2,
@@ -42,7 +44,8 @@ import {
   RotateCcw,
   Shuffle,
 } from 'lucide'
-import { colors, profile, badgeColor } from './protocol.js'
+import { colors, profile, badgeColor, emotes } from './protocol.js'
+import { buildEmotePicker } from './emote-picker.js'
 import { defaults, validLook, decodeLook, encodeLook, palettes } from './human/settings.js'
 import { ApartmentClient, roomURL } from './client.js'
 import { VoiceChat } from './voice.js'
@@ -69,6 +72,8 @@ createIcons({
     X,
     Users,
     Hand,
+    SmilePlus,
+    Wind,
     Eye,
     LogOut,
     Settings2,
@@ -350,6 +355,8 @@ $('join').onsubmit = (e) => {
 }
 
 function hud(playing) {
+  closeEmotes()
+  $('throw').hidden = $('returning').hidden = true
   if (dialog.open) dialog.close()
   document.body.classList.toggle('playing', playing)
   $('lobby').hidden = playing
@@ -387,6 +394,7 @@ function failed(error) {
 function interrupted() {
   voice.reset()
   game.clearPeers()
+  $('throw').hidden = $('returning').hidden = true
   $('connection').hidden = false
   updatePlayers()
 }
@@ -419,21 +427,41 @@ function micState(on, pending) {
   }
 }
 
-function speaking(id, active) {
+function speaking(id, active, level = 0) {
   const label = id ? game.others.get(id)?.label : $('mic')
   label?.classList.toggle('speaking', active)
+  game?.speak(id, level)
 }
 function spatialize() {
   if (game.player) voice.spatialize(game.player, game.others, game.motion.yaw)
 }
 $('mic').onclick = () => voice.microphone(!(voice.track || voice.pending))
 $('view').onclick = () => game.toggleView()
-$('wave').onclick = () => {
-  if (game.wave()) {
-    client.send({ type: 'wave' })
-    $('wave').classList.add('waving')
-    setTimeout(() => $('wave').classList.remove('waving'), 1400)
-    if (!game.local.root.visible) notify('You waved.')
+function closeEmotes() {
+  if ($('gestures').matches(':popover-open')) $('gestures').hidePopover()
+}
+function playEmote(name) {
+  closeEmotes()
+  if (!game.player || !game.emote(name)) return
+  client.send({ type: 'emote', name })
+  if (!game.local.root.visible) notify(name[0].toUpperCase() + name.slice(1))
+}
+buildEmotePicker($('emoteGrid'), playEmote)
+
+let throwTarget
+function updateThrow() {
+  const target = game.target()
+  if (!target && !throwTarget) return
+  const button = $('throw')
+  if (target !== throwTarget) button.hidden = !target
+  throwTarget = target
+  if (!target) return
+  const label = button.querySelector('bdi')
+  if (label.textContent !== target.name) label.textContent = target.name
+}
+$('throw').onclick = () => {
+  if (throwTarget && game.target() === throwTarget) {
+    client.send({ type: 'throw', to: throwTarget.id })
   }
 }
 function updateView(first) {
@@ -584,7 +612,21 @@ function message(msg) {
       updatePlayers()
       break
     case 'wave':
-      if (peer) game.wave(msg.id)
+    case 'emote':
+      if (peer) game.emote(msg.name ?? 'wave', msg.id)
+      break
+    case 'thrown':
+      game.thrown(msg)
+      if (msg.id === game.player.id) {
+        closeEmotes()
+        $('returning').hidden = false
+      }
+      updateThrow()
+      break
+    case 'respawn':
+      game.respawn(msg)
+      if (msg.id === game.player.id) $('returning').hidden = true
+      spatialize()
       break
     case 'correct':
       Object.assign(game.player, { x: msg.x, z: msg.z })
@@ -607,7 +649,11 @@ function command(code) {
     else $('help').click()
     return
   }
-  const action = { KeyM: 'mic', KeyV: 'view', Space: 'wave', KeyP: 'mini' }[code]
+  if (game.player?.airborne && code !== 'KeyM') return
+  if (code === 'Space') return playEmote('wave')
+  if (/^Digit[1-8]$/.test(code)) return playEmote(emotes[Number(code[5]) - 1])
+  if (code === 'KeyT' && !$('throw').hidden) return $('throw').click()
+  const action = { KeyM: 'mic', KeyV: 'view', KeyG: 'emotes', KeyP: 'mini' }[code]
   if (action) $(action).click()
   else if (code === 'KeyF') {
     $('stats').hidden = !$('stats').hidden
@@ -633,6 +679,7 @@ function frame(now, buffer, info, active) {
 }
 function updateMap(now) {
   lastMap = now
+  updateThrow()
   const room = roomAt(game.player.x, game.player.z)
   if ($('room').textContent !== room.name) $('room').textContent = room.name
   mini.update(game.player, game.others, game.motion.yaw)

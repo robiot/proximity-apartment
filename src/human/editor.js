@@ -88,7 +88,7 @@ export class Editor {
     $('runPreview').onclick = () => this.preview(runSpeed)
     $('wavePreview').onclick = () => {
       if (this.orbit.head) this.frame(false)
-      this.game.wave()
+      this.game.emote('wave')
     }
     $('resetLook').onclick = () => this.change({ ...defaults })
     $('shuffleLook').onclick = () => this.change(randomModel())

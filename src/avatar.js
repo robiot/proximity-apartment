@@ -2,6 +2,7 @@ import * as T from 'three'
 import { bones, buildAvatar, legLength } from './avatar-model.js'
 import { colors } from './protocol.js'
 import fragmentShader from './avatar.glsl?raw'
+import { gestureFrame, poseGesture, flightPose } from './gestures.js'
 
 const geometry = buildAvatar()
 const plane = new T.PlaneGeometry(2.33, 2.44).rotateX(-Math.PI / 2)
@@ -49,7 +50,8 @@ export class Avatar {
   joints = {}
   phase = 0
   stride = 0
-  waveStart = -Infinity
+  speech = 0
+  mouth = 0
   blinkStart = -Infinity
   constructor(scene, environment, color) {
     const joint = (name, parent, x, y, z) => {
@@ -71,11 +73,13 @@ export class Avatar {
       const foot = joint(key + 'Foot', knee, 0, -legLength, 0)
       return { s, arm, elbow, hand, thigh, knee, foot }
     })
+    this.rig = { chest, head: this.joints.head, sides: this.sides }
     this.uniforms = {
       joints: { value: bones.map((name) => this.joints[name].matrixWorld) },
       roomLight: { value: environment },
       dye: { value: new T.Color() },
       blink: { value: 1 },
+      speech: { value: 0 },
       night: { value: 0 },
     }
     this.setColor(color)
@@ -112,7 +116,7 @@ export class Avatar {
           return
         }
         this.figure = figure
-        this.shadow.visible = true
+        this.shadow.visible = this.action?.name !== 'fall'
         figure.group.visible = !!this.look
         this.root.add(figure.group)
       })
@@ -123,12 +127,31 @@ export class Avatar {
   }
   resetPose() {
     this.stride = 0
-    this.waveStart = this.blinkStart = -Infinity
+    this.action = null
+    this.blinkStart = -Infinity
+    this.mouth = this.speech = 0
+    this.root.rotation.set(0, 0, 0)
+    this.shadow.visible = !this.look || !!this.figure
     this.figure?.gait.reset()
   }
-  place({ x, z, yaw }) {
+  place({ x, z, yaw }, now) {
     const { position, rotation } = this.root
-    rotation.y = yaw + Math.PI
+    if (this.action?.name === 'fall') {
+      const pose = flightPose(now - this.action.start, this.height)
+      position.set(x + pose.x, pose.y, z + pose.z)
+      // Roll and tumble about the world axes regardless of the launch direction.
+      rotation.set(pose.pitch, 0, pose.roll, 'XYZ')
+      this.root.rotateY(yaw + pi)
+      this.shadow.visible = false
+      return
+    }
+    rotation.set(0, yaw + Math.PI, 0)
+    if (this.action?.name === 'throw') {
+      const age = now - this.action.start
+      const delta = this.action.angle - yaw
+      const weight = T.MathUtils.smoothstep(age, 0, 160) * (1 - T.MathUtils.smoothstep(age, 490, 820))
+      rotation.y += weight * Math.atan2(Math.sin(delta), Math.cos(delta))
+    }
     if (this.look) this.figure?.gait.travel(x - position.x, z - position.z, rotation.y)
     position.set(x, 0, z)
   }
@@ -141,6 +164,11 @@ export class Avatar {
   // One cycle per two steps. During the stance phase the foot travels
   // backwards at ground speed. Solve hip/knee angles for each ankle target.
   pose(now, dt, distance, preview = false, level = 0) {
+    const gesture = gestureFrame(this.action, now)
+    const waveStart = gesture?.name === 'wave' ? this.action.start : -Infinity
+    this.mouth += (this.speech - this.mouth) * (1 - Math.exp(-dt * (this.speech > this.mouth ? 32 : 19)))
+    if (Math.abs(this.speech - this.mouth) < 0.012) this.mouth = this.speech
+    const talking = this.speech !== this.mouth
     if (this.look) {
       const f = this.figure
       if (!f) return false
@@ -149,10 +177,12 @@ export class Avatar {
         this.current = this.look
       }
       f.setDetail(level)
+      f.materials.speech.value = this.mouth
       const age = now - this.blinkStart
       const breath = age < 1650 ? Math.sin((age * Math.PI) / 1650) ** 2 : 0
       return (
-        f.gait.pose(now, dt, distance, this.root.rotation.y, this.waveStart, preview, breath) ||
+        f.gait.pose(now, dt, distance, this.root.rotation.y, waveStart, preview, breath, gesture) ||
+        talking ||
         age < 1650
       )
     }
@@ -164,13 +194,15 @@ export class Avatar {
     this.phase = (this.phase + distance / (length * 2)) % 1
     const t = this.phase * 2 * pi,
       swing = Math.cos(t) * this.stride
-    const age = (now - this.waveStart) / 1000
+    this.uniforms.speech.value = this.mouth
+    const age = (now - waveStart) / 1000
     const wave = age < 1.46 ? Math.min(1, age * 4, (1.46 - age) * 3.9) : 0
     const raise = wave * wave * (3 - 2 * wave)
     const { hips, chest, head } = this.joints
     const sway = Math.sin(t) * this.stride
     const spread = preview ? 0.068 : length * 0.5 * this.stride * Math.abs(Math.cos(t))
     hips.position.set(0.017 * sway, 0.086 + Math.sqrt(0.686 ** 2 - spread ** 2), 0)
+    if (gesture) hips.position.y -= gesture.dip
     chest.rotation.set(
       0.015 + 0.097 * this.stride,
       -0.135 * swing - 0.09 * raise,
@@ -211,9 +243,10 @@ export class Avatar {
         hand.rotation.z = 0.25 * Math.sin(age * 14.5 + 0.51) * raise
       }
     }
+    poseGesture(this.rig, gesture, false)
     hips.updateMatrixWorld(true)
     const blinkAge = now - this.blinkStart
     this.uniforms.blink.value = blinkAge < 158 ? clamp(Math.abs(blinkAge - 79) / 65, 0.12, 1) : 1
-    return this.stride > 0 || age < 1.46 || blinkAge < 158
+    return this.stride > 0 || !!gesture || blinkAge < 158 || talking
   }
 }

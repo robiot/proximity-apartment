@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Room } from '../worker/room.js'
-import { packPose, unpackPose, profile } from '../src/protocol.js'
+import {
+  packPose,
+  unpackPose,
+  profile,
+  emotes,
+  emoteDelay,
+  flightTime,
+  throwDelay,
+} from '../src/protocol.js'
 import { spawns } from '../src/world.js'
 import { defaults, encodeLook, shirtIndex } from '../src/human/settings.js'
 
@@ -236,4 +244,113 @@ test('either side can repair a stalled voice call after hibernation, once per ca
   b.emit(room, { ...retry, call: next.call })
   assert.equal(b.messages.at(-1).type, 'end')
   assert.deepEqual(b.attachment.calls, {})
+})
+
+test('emotes are rate limited, attributed by the room and exclude internal poses', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const room = new Room()
+  const a = new Member(room, 'A')
+  const b = new Member(room, 'B')
+  for (const name of ['throw', 'fall', '__proto__', null, {}, 'spin']) {
+    a.emit(room, { type: 'emote', name })
+  }
+  assert.equal(b.messages.length, 0)
+  for (const name of emotes) {
+    a.emit(room, { type: 'emote', name, id: b.player.id })
+    a.emit(room, { type: 'wave' })
+    const result = b.messages.shift()
+    assert.equal(result.id, a.player.id)
+    assert.equal(result.type === 'wave' ? 'wave' : result.name, name)
+    assert.equal(b.messages.length, 0)
+    t.mock.timers.tick(emoteDelay)
+  }
+})
+
+const terrace = { x: 9, z: -4.6, yaw: 0 }
+const near = { x: 9.8, z: -5.1, yaw: 2 }
+const doorway = { x: 9.15, z: -3.6, yaw: 0 }
+
+test('a throw requires two distinct players within reach, both on the balcony', () => {
+  for (const [from, to] of [
+    [spawns[0], spawns[1]],
+    [terrace, doorway],
+    [doorway, terrace],
+    [terrace, { x: 5.8, z: -5.9, yaw: 0 }],
+  ]) {
+    const room = new Room()
+    const a = new Member(room, 'A', from)
+    const b = new Member(room, 'B', to)
+    for (const id of [a.player.id, b.player.id, 0, 'other', null]) {
+      a.emit(room, { type: 'throw', to: id, x: terrace.x, z: terrace.z })
+    }
+    assert.ok(!room.members.get(b).flight)
+    assert.equal(b.messages.length, 0)
+  }
+})
+
+test('a balcony throw freezes movement, then respawns everyone’s copy and updates voice', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 })
+  const room = new Room()
+  const a = new Member(room, 'A', terrace)
+  const b = new Member(room, 'B', near, encodeLook(defaults))
+  const c = new Member(room, 'C', spawns[0])
+  b.emit(room, { type: 'mic', on: true })
+  assert.ok(b.attachment.calls[a.player.id])
+  assert.ok(!b.attachment.calls[c.player.id])
+  a.emit(room, { type: 'throw', to: b.player.id })
+  const event = a.messages.at(-1)
+  assert.deepEqual(event, { type: 'thrown', ...near, elapsed: 0, id: b.player.id, by: a.player.id })
+  for (const player of [b, c]) assert.deepEqual(player.messages.at(-1), event)
+  b.emit(room, { type: 'throw', to: a.player.id })
+  b.emit(room, { type: 'wave' })
+  room.message(b, packPose({ ...near, x: 9.7 }))
+  assert.deepEqual(a.messages.at(-1), event)
+  assert.equal(b.attachment.player.x, near.x)
+  t.mock.timers.tick(800)
+  const d = new Member(room, 'D', { ...terrace, x: 9.4 })
+  assert.deepEqual(
+    d.messages.find((m) => m.type === 'thrown'),
+    { ...event, elapsed: 800 },
+  )
+  a.emit(room, { type: 'throw', to: d.player.id })
+  assert.ok(!d.attachment.flight)
+  t.mock.timers.tick(flightTime - 801)
+  assert.ok(b.attachment.flight)
+  t.mock.timers.tick(1)
+  const spawn = spawns[1]
+  for (const player of [a, b, c, d]) {
+    assert.deepEqual(
+      player.messages.find((m) => m.type === 'respawn'),
+      { type: 'respawn', id: b.player.id, ...spawn },
+    )
+  }
+  assert.deepEqual(b.attachment.player, { ...b.player, ...spawn, mic: true })
+  assert.ok(!b.attachment.flight)
+  assert.ok(b.attachment.calls[c.player.id])
+  assert.ok(!b.attachment.calls[a.player.id])
+  room.message(b, packPose({ ...spawn, x: spawn.x + 0.05 }))
+  assert.equal(b.attachment.player.x, 0.57)
+  t.mock.timers.tick(throwDelay - flightTime)
+  a.emit(room, { type: 'throw', to: d.player.id })
+  assert.ok(d.attachment.flight)
+  room.leave(d)
+  t.mock.timers.tick(flightTime)
+  assert.equal(a.messages.filter((m) => m.type === 'respawn').length, 1)
+})
+
+test('a restored room finishes an airborne player’s remaining time once', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 })
+  const room = new Room()
+  const a = new Member(room, 'A', terrace)
+  const b = new Member(room, 'B', near)
+  const c = new Member(room, 'C', { ...terrace, x: 9.4 })
+  a.emit(room, { type: 'throw', to: b.player.id })
+  t.mock.timers.tick(900)
+  clearTimeout(room.members.get(b).landing)
+  const restored = new Room([a, b, c])
+  a.emit(restored, { type: 'throw', to: c.player.id })
+  assert.ok(!c.attachment.flight)
+  t.mock.timers.tick(flightTime - 900)
+  assert.equal(b.attachment.player.z, spawns[0].z)
+  assert.equal(b.messages.filter((m) => m.type === 'respawn').length, 1)
 })

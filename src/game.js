@@ -10,13 +10,14 @@ import {
   cameraBlocked,
   setTime,
 } from './apartment/render.js'
-import { roomAt, salon } from './apartment/layout.js'
+import { balcony, roomAt, salon } from './apartment/layout.js'
 import { showRooms } from './apartment/visibility.js'
 import { Avatar } from './avatar.js'
 import { Controls } from './controls.js'
 import { Motion, Remote, clamp, wrap } from './motion.js'
 import { findPath } from './path.js'
-import { clearLine } from './world.js'
+import { canThrow, clearLine } from './world.js'
+import { emoteDelay, throwDelay, flightTime } from './protocol.js'
 import { decodeLook } from './human/settings.js'
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -98,8 +99,12 @@ export class Game {
     const local = this.local
     const controller = this.motion
     if (player) {
-      if (controller.step(dt, this.controls)) this.handlers.move(player)
-      const movingCamera = this.placeCamera(dt)
+      if (!player.airborne && controller.step(dt, this.controls)) {
+        this.followThrow = null
+        this.handlers.move(player)
+      }
+      const flight = player.airborne ? player : this.others.get(this.followThrow)
+      const movingCamera = flight?.airborne ? this.flightCamera(flight, now) : this.placeCamera(dt)
       if (movingCamera) {
         this.settleAt = now + 145
         this.worldDirty = true
@@ -122,22 +127,29 @@ export class Game {
     // This skips skinning players behind closed walls as the camera moves.
     if (this.worldDirty) showRooms(current, camera)
     if (player) {
-      local.place(player)
-      local.root.visible = this.distance > 1.04
+      local.place(player, now)
+      local.root.visible =
+        player.airborne ||
+        (this.followThrow
+          ? Math.hypot(camera.position.x - player.x, camera.position.z - player.z) > 0.75
+          : this.distance > 1.04)
       animate =
-        local.pose(now, dt, controller.distance, false, 1) ||
-        controller.turning ||
-        controller.path.length > 0 ||
-        controller.distance > 0 ||
-        !!this.controls.turn ||
-        this.recovering
+        local.pose(now, dt, player.airborne ? 0 : controller.distance, false, 1) ||
+        (player.airborne && now - local.action.start < flightTime) ||
+        (!player.airborne &&
+          (controller.turning ||
+            controller.path.length > 0 ||
+            controller.distance > 0 ||
+            !!this.controls.turn ||
+            this.recovering))
       for (const peer of this.others.values()) {
         const distance = peer.interpolate(now)
         const avatar = peer.avatar
-        avatar.place(peer)
+        avatar.place(peer, now)
         const range = Math.hypot(peer.x - camera.position.x, peer.z - camera.position.z)
-        avatar.root.visible =
-          range > 0.48 && onScreen(peer) && (!local.root.visible || !blocksView(peer, player))
+        avatar.root.visible = peer.airborne
+          ? balcony.root.visible
+          : range > 0.48 && onScreen(peer) && (!local.root.visible || !blocksView(peer, player))
         const active =
           avatar.root.visible && avatar.pose(now, dt, distance, false, detailAt(range, motion))
         if (active || peer.samples.length) animate = true
@@ -188,6 +200,8 @@ export class Game {
           if (this.motion) this.motion.path = []
         },
         look: (dx, dy) => {
+          if (this.player?.airborne) return
+          this.followThrow = null
           if (this.player) {
             this.motion.yaw = wrap(this.motion.yaw + dx)
             this.motion.follow = false
@@ -341,6 +355,10 @@ export class Game {
   }
 
   enter(player) {
+    if (this.player?.airborne) {
+      this.local.resetPose()
+      this.motion = null
+    }
     this.player = player
     this.illuminate(false, this.lighting === 2)
     this.local.setColor(player.color)
@@ -361,6 +379,7 @@ export class Game {
     for (const id of this.others.keys()) this.remove(id)
   }
   leave() {
+    this.throwAt = 0
     this.controls.reset()
     this.clearPeers()
     this.player = null
@@ -399,6 +418,7 @@ export class Game {
   remove(id) {
     const peer = this.others.get(id)
     if (!peer) return
+    if (this.followThrow === id) this.followThrow = null
     peer.label.remove()
     peer.avatar.dispose()
     this.others.delete(id)
@@ -406,7 +426,7 @@ export class Game {
   }
   receive(pose) {
     const peer = this.others.get(pose.id)
-    if (!peer) return
+    if (!peer || peer.airborne) return
     if (document.hidden) {
       peer.samples.length = 0
       Object.assign(peer, pose)
@@ -427,6 +447,7 @@ export class Game {
     point.set(peer.x, peer.avatar.height + 0.165, peer.z).project(camera)
     const visible =
       peer.avatar.root.visible &&
+      !peer.airborne &&
       point.z < 1 &&
       point.z > 0 &&
       Math.abs(point.x) < 0.97 &&
@@ -482,25 +503,119 @@ export class Game {
     return true
   }
 
-  wave(id) {
+  // A steady shot from inside the balcony keeps the flight visible even
+  // for a first-person player. Restore their original view on landing.
+  flightCamera(target, now) {
+    const { x, z } = target
+    const age = now - (target.avatar ?? this.local).action.start
+    const height = reduced.matches
+      ? 1.85
+      : 1.32 +
+        1.44 * T.MathUtils.smoothstep(age, 150, 700) -
+        3.85 * T.MathUtils.smoothstep(age, 920, 1820)
+    // Keep the camera beyond the pair of lanterns outside the doorway.
+    const offset = x > balcony.x ? -2.3 : 2.3
+    camera.position.set(x + offset, 2.22, balcony.z2 - 0.74)
+    camera.lookAt(
+      x,
+      height,
+      z - (reduced.matches ? 1.35 : 0.35 + 3.7 * T.MathUtils.smoothstep(age, 335, 1420)),
+    )
+    camera.updateMatrixWorld()
+    if (viewSignature.equals(camera.matrixWorld)) return false
+    viewSignature.copy(camera.matrixWorld)
+    return true
+  }
+
+  speak(id, level) {
+    if (!this.player) return
     const actor = id ? this.others.get(id)?.avatar : this.local
     if (!actor) return
+    const speech = clamp((level - 0.12) * 2.35, 0, 1)
+    if (actor.speech === speech) return
+    actor.speech = speech
+    if (actor.root.visible) this.wake()
+  }
+
+  emote(name, id) {
+    const actor = id ? this.others.get(id)?.avatar : this.local
+    if (!actor || actor.action?.name === 'fall') return
     const now = performance.now()
-    if (now - actor.waveStart < 1400) return
-    actor.waveStart = now
+    if (!id && actor.action && now - actor.action.start < emoteDelay) return
+    actor.action = { name, start: now }
     this.wake()
     return true
   }
 
+  target() {
+    const me = this.player
+    if (!me || me.airborne || performance.now() < this.throwAt || roomAt(me.x, me.z) !== balcony) return
+    let nearest,
+      distance = Infinity
+    for (const peer of this.others.values()) {
+      if (peer.airborne || !canThrow(me, peer)) continue
+      const d = Math.hypot(me.x - peer.x, me.z - peer.z)
+      if (d < distance) {
+        nearest = peer
+        distance = d
+      }
+    }
+    return nearest
+  }
+
+  thrown({ id, by, x, z, yaw, elapsed }) {
+    const me = id === this.player.id
+    const target = me ? this.player : this.others.get(id)
+    if (!target) return
+    const actor = me ? this.local : target.avatar
+    if (me) {
+      this.followThrow = null
+      this.controls.reset()
+    } else target.samples.length = 0
+    Object.assign(target, { x, z, yaw, airborne: true })
+    const start = performance.now() - elapsed
+    actor.action = { name: 'fall', start }
+    const from = by === this.player.id ? this.player : this.others.get(by)
+    if (from && !from.airborne && elapsed < 820) {
+      const thrower = from === this.player ? this.local : from.avatar
+      const angle = Math.atan2(from.x - x, from.z - z)
+      thrower.action = { name: 'throw', start, angle }
+    }
+    if (by === this.player.id) {
+      if (!reduced.matches) this.followThrow = id
+      this.throwAt = start + throwDelay
+      setTimeout(this.wake, throwDelay + 20)
+    }
+    this.wake()
+  }
+
+  respawn({ id, x, z, yaw }) {
+    if (this.followThrow === id) this.followThrow = null
+    const me = id === this.player.id
+    const target = me ? this.player : this.others.get(id)
+    if (!target) return
+    Object.assign(target, { x, z, yaw, airborne: false })
+    if (me) {
+      this.controls.reset()
+      this.motion = new Motion(target)
+      this.pitch = -0.206
+      this.distance = this.zoom
+    } else target.samples.length = 0
+    const actor = me ? this.local : target.avatar
+    actor.resetPose()
+    actor.root.position.set(x, 0, z)
+    this.wake()
+  }
+
   walkTo(point, follow) {
-    if (!this.player) return
+    if (!this.player || this.player.airborne) return
     this.motion.path = findPath(this.player, point)
     this.motion.follow = follow
     this.wake()
   }
   tap(x, y) {
     if (!this.player) {
-      if (!reduced.matches) this.wave()
+      if (!reduced.matches) this.emote('wave')
       return
     }
     ray.setFromCamera({ x: (x / innerWidth) * 2 - 1, y: 1 - (y / innerHeight) * 2 }, camera)

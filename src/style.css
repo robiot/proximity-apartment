@@ -427,10 +427,137 @@ dialog {
   background: #fff5e538;
   margin: 0 5px;
 }
-#wave.waving svg {
+#hud:has(#gestures:popover-open) #emotes {
   color: #ffda9d;
-  transform: rotate(-23deg);
+  background: #ffdfb31f;
 }
+#gestures {
+  pointer-events: auto;
+  box-sizing: border-box;
+  position: fixed;
+  inset: auto 0 calc(max(var(--inset), env(safe-area-inset-bottom)) + 73px);
+  margin: 0 auto;
+  width: min(396px, calc(100vw - 28px));
+  padding: 12px;
+  border: 1px solid #fff5df40;
+  border-radius: 25px;
+  background: #211c19f5;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 45px #10090661;
+  color: var(--paper);
+}
+#gestures .panelHeading {
+  margin: 0 3px 9px 9px;
+}
+#gestures h2 {
+  margin: 0;
+  font: 400 31px var(--serif);
+}
+#gestures .round {
+  min-height: 36px;
+  width: 36px;
+  height: 36px;
+}
+#emoteGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+#emoteGrid button {
+  position: relative;
+  font-size: 12px;
+  border-radius: 14px;
+  background: #fff3de0c;
+  padding: 11px 0 9px;
+  flex-direction: column;
+  gap: 6px;
+}
+#emoteGrid button:hover,
+#emoteGrid button:focus-visible {
+  background: #ffdfb423;
+}
+#emoteGrid svg {
+  width: 35px;
+  height: 35px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.2;
+  color: #ffce94;
+}
+#emoteGrid kbd {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  font:
+    600 11px 'Manrope Variable',
+    sans-serif;
+  color: #ffedd094;
+}
+#throw,
+#returning {
+  position: absolute;
+  bottom: calc(max(var(--inset), env(safe-area-inset-bottom)) + 76px);
+  left: 50%;
+  translate: -50% 0;
+  box-shadow: 0 5px 25px #1509034f;
+  font-size: 14px;
+}
+#throw {
+  background: #ffdaa6;
+  color: #321e10;
+  padding: 0 15px;
+}
+#throw:hover {
+  background: #ffe5bf;
+}
+#throw span {
+  max-width: min(45vw, 203px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#throw kbd {
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid #321e105c;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+#returning {
+  font-weight: 650;
+  padding: 13px 22px;
+  background: #211913dc;
+}
+#hud:has(:is(#throw, #returning):not([hidden]), #gestures:popover-open) #controlHint {
+  display: none;
+}
+@media (pointer: coarse) {
+  #hud kbd {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (max-width: 520px) and (orientation: portrait) {
+  #throw,
+  #returning {
+    left: auto;
+    right: 16px;
+    bottom: calc(max(var(--inset), env(safe-area-inset-bottom)) + 100px);
+    translate: none;
+    max-width: calc(100vw - 154px);
+  }
+}
+@media (max-height: 420px) {
+  #gestures {
+    bottom: 70px;
+    max-height: calc(100% - 76px);
+    padding: 8px;
+  }
+  #emoteGrid button {
+    padding: 6px 0;
+  }
+}
+
 #leave:hover {
   background: #f96a493d;
   color: #ffc5a9;

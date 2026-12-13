@@ -43,6 +43,42 @@ export function fitRig(links, joints, model) {
   }
 }
 
+// Locate the lip seam on the unedited Forma mesh. Weights stay attached
+// to the same vertices through height, chin, smile and lip adjustments.
+function jawWeights({ base, render }) {
+  const smooth = THREE.MathUtils.smoothstep
+  const mask = new Uint8Array(render.length * 4)
+  for (let i = 0; i < render.length; i++) {
+    const k = render[i] * 3
+    const x = Math.abs(base[k]),
+      y = base[k + 1],
+      z = base[k + 2]
+    // The model has an oral cavity behind the parted lips. Shade its
+    // walls too, including the back surface visible from the front.
+    if (
+      x < 0.031 &&
+      z > 0.042 &&
+      z < 0.1545 - 22 * x * x &&
+      Math.abs(y - 1.561) < (z < 0.117 ? 0.026 : 0.006)
+    )
+      mask[4 * i + 3] = 255
+    if (y > 1.568) mask[4 * i + 1] = 255
+    if (x > 0.078 || y > 1.568 || y < 1.46 || z < 0.035) continue
+    const seam = 1.5611 + 0.0005 * Math.sin(x * 155) - 0.0014 * smooth(x, 0.016, 0.024)
+    const jaw = smooth(z, 0.035, 0.148) * (1 - smooth(x, 0.015, 0.078)) * smooth(y, 1.46, 1.518)
+    const lips = (1 - smooth(x, 0.006, 0.025)) * smooth(z, 0.125, 0.148)
+    const width = 0.00053 + (1 - lips) * 0.006
+    const lower = 1 - smooth(y, seam - width, seam + width)
+    const chin = 1 - smooth(y, 1.533, 1.56)
+    mask[4 * i] = Math.round(255 * lower * THREE.MathUtils.lerp(lips, jaw, chin))
+    // Interpolate mouth coordinates in the shader. This keeps the
+    // opening smooth even on the simplified triangles used from a distance.
+    mask[4 * i + 1] = Math.round(255 * THREE.MathUtils.clamp(0.5 + (y - seam) / 0.04, 0, 1))
+    mask[4 * i + 2] = Math.round(255 * Math.max(0, 1 - x / 0.024) * smooth(z, 0.11, 0.14))
+  }
+  return mask
+}
+
 // Static skinning data is identical for every player. A surface only owns
 // its final positions and normals. Scratch space is reused across fits.
 function prepareSurface(data) {
@@ -77,6 +113,7 @@ function prepareSurface(data) {
     bones,
     weights,
     colors: colors.array,
+    jaw: name === 'skin' ? jawWeights(data) : null,
     welded: triangles.map((i) => render[i]),
     points: new Float32Array(base.length),
     normals: new Float32Array(base.length),
@@ -112,7 +149,7 @@ function smoothNormals({ points: p, normals: n, welded }) {
 class Surface {
   constructor(data, material) {
     this.data = data
-    const { bones, weights, colors } = (data.layout ??= prepareSurface(data))
+    const { bones, weights, colors, jaw } = (data.layout ??= prepareSurface(data))
     const geometry = new THREE.BufferGeometry()
     const attribute = () =>
       new THREE.BufferAttribute(new Float32Array(data.render.length * 3), 3).setUsage(
@@ -129,6 +166,7 @@ class Surface {
     geometry.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4))
     geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4, true))
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3, true))
+    if (jaw) geometry.setAttribute('jaw', new THREE.BufferAttribute(jaw, 4, true))
     this.mesh = new THREE.SkinnedMesh(geometry, material)
     this.mesh.name = data.name
     this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 1.24)

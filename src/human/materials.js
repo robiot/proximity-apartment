@@ -79,8 +79,9 @@ function irisMap(source, index) {
 
 // The color channels scatter at slightly different distances in skin. Wrap the
 // diffuse light around the terminator while keeping the specular lobe sharp.
-function skinLighting(material, mask) {
+function skinLighting(material, mask, speech) {
   const parameters = {
+    speech,
     groom: { value: mask },
     beard: { value: 0 },
     baseHair: { value: new THREE.Color() },
@@ -88,6 +89,20 @@ function skinLighting(material, mask) {
   }
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, parameters)
+    shader.vertexShader =
+      `
+      attribute vec4 jaw;
+      uniform float speech;
+      varying vec3 lip;
+    ` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+      #include <begin_vertex>
+      transformed.yz -= vec2(.021, .004) * jaw.x * speech;
+      lip = vec3(1. - jaw.z, (jaw.y - .5) * .04 + (.5 - jaw.x) * .021 * speech, jaw.w);
+    `,
+      )
     const lighting = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
       'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
       `vec3 scatter = vec3(.38, .185, .11);
@@ -100,6 +115,8 @@ function skinLighting(material, mask) {
       uniform float beard;
       uniform float coverage;
       uniform vec3 baseHair;
+      uniform float speech;
+      varying vec3 lip;
     ` +
       shader.fragmentShader
         .replace(
@@ -118,6 +135,12 @@ function skinLighting(material, mask) {
           '#include <opaque_fragment>',
           `
         outgoingLight -= (1.0 - vColor.rgb * (1.0-.63*scalp)) * totalSpecular * .92;
+        if (speech > .01 && (lip.x < 1. || lip.z > 0.)) {
+          float v = lip.y / (.0007 + .0105 * speech);
+          float opening = max(lip.z, 1. - smoothstep(.72, .96, length(vec2(lip.x, v))));
+          vec3 mouth = mix(vec3(.028,.004,.006), vec3(.086,.015,.021), smoothstep(.14,.85,-v));
+          outgoingLight = mix(outgoingLight, mouth, opening * smoothstep(.01,.18,speech));
+        }
         #include <opaque_fragment>`,
         )
   }
@@ -188,10 +211,12 @@ export function makeMaterials(maps) {
     shoes: standard({ map: maps.sneakers, side: THREE.DoubleSide }),
   }
   for (const [name, m] of Object.entries(all)) m.name = name
-  const setGroom = skinLighting(all.skin, maps.groom)
+  const speech = { value: 0 }
+  const setGroom = skinLighting(all.skin, maps.groom, speech)
   eyeLighting(all.eyes)
   return {
     all,
+    speech,
     maps,
     apply(model) {
       const skin = new THREE.Color(palettes.skinTone[model.skinTone][1])

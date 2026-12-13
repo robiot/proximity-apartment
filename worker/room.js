@@ -1,6 +1,14 @@
-import { packPose, profile, unpackPose } from '../src/protocol.js'
+import {
+  emotes,
+  emoteDelay,
+  flightTime,
+  throwDelay,
+  packPose,
+  profile,
+  unpackPose,
+} from '../src/protocol.js'
 import { shirtIndex } from '../src/human/settings.js'
-import { canWalk, chooseSpawn, clearLine, runSpeed, spawns, voiceRange } from '../src/world.js'
+import { canThrow, canWalk, chooseSpawn, clearLine, runSpeed, spawns, voiceRange } from '../src/world.js'
 
 function send(ws, payload) {
   if (ws.readyState !== 1) return
@@ -10,8 +18,8 @@ function send(ws, payload) {
 }
 
 function remember(member) {
-  const { socket, player, calls } = member
-  socket.serializeAttachment({ player, calls })
+  const { socket, player, calls, flight, throwAt } = member
+  socket.serializeAttachment({ player, calls, flight, throwAt })
 }
 
 function validPose(p) {
@@ -25,12 +33,17 @@ export class Room {
   constructor(sockets = []) {
     for (const socket of sockets) {
       const attachment = socket.deserializeAttachment()
-      if (attachment && socket.readyState === 1) this.add(socket, attachment.player, attachment.calls)
+      if (attachment && socket.readyState === 1) {
+        const { player, calls, flight, throwAt } = attachment
+        const member = this.add(socket, player, calls)
+        member.throwAt = throwAt
+        if (flight) this.scheduleReturn(member, flight)
+      }
     }
   }
 
   add(socket, player, calls = {}) {
-    const member = { socket, player, calls, updated: Date.now(), allowance: 1, waveAt: 0 }
+    const member = { socket, player, calls, updated: Date.now(), allowance: 1, emoteAt: -Infinity }
     this.members.set(socket, member)
     return member
   }
@@ -54,6 +67,9 @@ export class Room {
     const member = this.add(socket, player)
     remember(member)
     send(socket, { type: 'welcome', player, others })
+    for (const other of this.members.values()) {
+      if (other.flight) send(socket, this.throwEvent(other))
+    }
     this.broadcast(socket, { type: 'arrive', player })
     this.updateCalls(member)
   }
@@ -102,11 +118,27 @@ export class Room {
         this.broadcast(socket, { type: 'profile', id, ...next })
         break
       }
-      case 'wave': {
+      case 'wave':
+      case 'emote': {
+        const name = msg.type === 'wave' ? 'wave' : msg.name
         const now = Date.now()
-        if (now - member.waveAt < 1300) return
-        member.waveAt = now
-        this.broadcast(socket, { type: 'wave', id })
+        if (member.flight || !emotes.includes(name) || now - member.emoteAt < emoteDelay) return
+        member.emoteAt = now
+        this.broadcast(socket, name === 'wave' ? { type: 'wave', id } : { type: 'emote', id, name })
+        break
+      }
+      case 'throw': {
+        const now = Date.now()
+        if (member.flight || now < member.throwAt || !Number.isInteger(msg.to)) return
+        for (const target of this.members.values()) {
+          if (target.player.id !== msg.to || target.flight || !canThrow(player, target.player)) continue
+          member.throwAt = now + throwDelay
+          this.scheduleReturn(target, { by: id, until: now + flightTime })
+          remember(member)
+          remember(target)
+          this.broadcast(null, this.throwEvent(target))
+          return
+        }
         break
       }
       case 'retry':
@@ -134,7 +166,42 @@ export class Room {
     }
   }
 
+  throwEvent({ player, flight }) {
+    const { id, x, z, yaw } = player
+    return {
+      type: 'thrown',
+      id,
+      by: flight.by,
+      x,
+      z,
+      yaw,
+      elapsed: Math.max(0, Date.now() + flightTime - flight.until),
+    }
+  }
+
+  // Keep the last valid floor position for voice and collision until landing.
+  // A restored socket can resume the remaining delay without any client input.
+  scheduleReturn(member, flight) {
+    member.flight = flight
+    member.landing = setTimeout(
+      () => {
+        const { socket, player } = member
+        if (this.members.get(socket) !== member) return
+        const spawn = chooseSpawn(Array.from(this.members.values(), (m) => m.player))
+        Object.assign(player, spawn)
+        member.flight = null
+        member.allowance = 1
+        member.updated = Date.now()
+        remember(member)
+        this.broadcast(null, { type: 'respawn', id: player.id, ...spawn })
+        this.updateCalls(member)
+      },
+      Math.max(0, flight.until - Date.now()),
+    )
+  }
+
   move(member, pose) {
+    if (member.flight) return
     const { player, socket } = member
     const now = Date.now()
     const distance = Math.hypot(pose.x - player.x, pose.z - player.z)
@@ -199,6 +266,7 @@ export class Room {
     const member = this.members.get(socket) ?? socket.deserializeAttachment()
     if (!member) return
     this.departed.add(socket)
+    clearTimeout(member.landing)
     this.members.delete(socket)
     const { id } = member.player
     for (const peer of this.members.values()) {

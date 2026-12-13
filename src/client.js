@@ -51,7 +51,7 @@ export class ApartmentClient {
     this.timeout = setTimeout(() => socket.close(), 10000)
     socket.onopen = () => {
       if (socket !== this.socket) return
-      const p = this.position
+      const p = this.position?.airborne ? null : this.position
       socket.send(
         JSON.stringify({ type: 'join', ...this.profile, resume: p && { x: p.x, z: p.z, yaw: p.yaw } }),
       )
@@ -105,7 +105,7 @@ export class ApartmentClient {
   // Send changes only. A trailing packet ensures the resting pose always arrives.
   move(pose) {
     this.position = pose
-    if (!this.online || this.flushTimer) return
+    if (pose.airborne || !this.online || this.flushTimer) return
     const wait = this.sentAt + sendEvery - performance.now()
     if (wait > 0 || this.socket.bufferedAmount > 2048) {
       this.flushTimer = setTimeout(

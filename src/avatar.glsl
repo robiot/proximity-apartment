@@ -2,7 +2,7 @@ varying vec3 N,P,tint,local;
 flat varying float kind;
 varying float ao;
 uniform samplerCube roomLight;
-uniform float blink,night;
+uniform float blink,night,speech;
 
 vec3 film(vec3 x){
   return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);
@@ -34,6 +34,11 @@ void main(){
     vec2 p=vec2(abs(local.x)-.089,local.y+.006);
     float d=length(vec2(p.x,max(abs(p.y)-.029*blink,0.)))-.017*blink;
     c+=vec3(1.,.84,.58)*(.33*exp(-max(0.,d)*57.)+3.2*(1.-smoothstep(-.001,.0018,d)));
+    // A warm LED smile rounds into an open mouth as speech gets louder.
+    vec2 lip=vec2(local.x,local.y+.087-.006*pow(min(abs(local.x)*25.,1.),2.));
+    vec2 radius=vec2(.04-.012*speech,.005+.022*speech);
+    float mouth=(length(lip/radius)-1.)*radius.y;
+    c+=vec3(1.,.72,.39)*(.22*exp(-abs(mouth)*100.)+2.55*(1.-smoothstep(-.002,.002,mouth)));
   }else if(kind==4.){
     c=tint*(.47*light+world*.88+highlight*1.2+edge+.08+rim*.54);
   }else if(kind==5.){
