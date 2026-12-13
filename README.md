@@ -1,6 +1,6 @@
 # Astra House
 
-[Open the live apartment](https://strandvagen-multiplayer.robiot.workers.dev/) · Select **Invite** to copy the link for friends. Anyone with the link can join.
+[Open the live apartment](https://astra-house-tawny.vercel.app/) · Select **Invite** to copy the link for friends. Anyone with the link can join.
 
 Explore the 12 rooms of apartment version 1 together. The scene from `../apartment/version1`, furniture and artwork are included here. Doors along walking routes stay open.
 
@@ -56,7 +56,7 @@ Settings change your display name, hoodie or T-shirt color, and lighting. Other 
 
 ## Share over the internet
 
-Share the [live Cloudflare link](https://strandvagen-multiplayer.robiot.workers.dev/) to play across devices. For a separate apartment, use a URL like [`?room=friday`](https://strandvagen-multiplayer.robiot.workers.dev/?room=friday).
+Share the [live apartment](https://astra-house-tawny.vercel.app/) to play across devices. For a separate apartment, use a URL like [`?room=friday`](https://astra-house-tawny.vercel.app/?room=friday).
 
 To publish updates, run `npm run deploy` from this directory. If Wrangler is signed out, log in first.
 
@@ -69,7 +69,7 @@ The deployment includes the static site, Worker, and SQLite-backed `Apartment` D
 
 ### Vercel frontend
 
-Import this repository into Vercel from the project root. [vercel.json](vercel.json) publishes only `dist/client`. Set this public variable before building the frontend.
+Import this repository into Vercel from the project root. [vercel.json](vercel.json) publishes only `dist/client`. The build uses the public Worker URL below by default. Set `VITE_MULTIPLAYER_URL` in Vercel to use a different Worker.
 
 ```dotenv
 VITE_MULTIPLAYER_URL=https://strandvagen-multiplayer.robiot.workers.dev
@@ -77,7 +77,7 @@ VITE_MULTIPLAYER_URL=https://strandvagen-multiplayer.robiot.workers.dev
 
 In the Cloudflare Worker’s **Settings → Variables and Secrets**, set `FRONTEND_ORIGIN` to the exact production URL Vercel assigned, including `https://` and no path. Deploy the Worker setting. Preview domains have separate origins and cannot join by default.
 
-Invites use the frontend URL. The Worker handles WebSocket connections and Durable Objects. Keep Cloudflare credentials and TURN secrets on Cloudflare. Leave both variables unset for a single Cloudflare deployment.
+Visits to the Worker root or `/index.html` redirect to `FRONTEND_ORIGIN` with the room query intact. The Worker still handles `/socket` and serves static assets. Leave `FRONTEND_ORIGIN` unset to serve the lobby directly from Cloudflare. Keep Cloudflare credentials and TURN secrets on Cloudflare.
 
 ### Voice
 

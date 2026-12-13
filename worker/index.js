@@ -1,12 +1,17 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Room } from './room.js'
-import { allowedOrigin } from './origin.js'
+import { allowedOrigin, frontendRedirect } from './origin.js'
 
-// Static HTML, JS and textures are served by Workers Assets.
 export default {
   fetch(request, env) {
     const url = new URL(request.url)
-    if (url.pathname !== '/socket') return new Response('Not found', { status: 404 })
+    if (url.pathname !== '/socket') {
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        const redirect = frontendRedirect(url, env.FRONTEND_ORIGIN)
+        if (redirect) return redirect
+      }
+      return env.ASSETS.fetch(request)
+    }
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
       return new Response('WebSocket required', { status: 426 })
     const origin = request.headers.get('Origin')
