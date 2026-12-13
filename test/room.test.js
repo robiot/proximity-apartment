@@ -63,18 +63,46 @@ test('robots and customized humans see the same outfits across a room wake', () 
   assert.equal(restored.members.size, 3)
 })
 
-test('a full room of human profiles fits in the individual hibernation attachments', () => {
+test('20 humans can all enable voice and retain their calls through hibernation', () => {
   const room = new Room()
   const human = encodeLook(defaults)
-  const members = spawns.map((_, i) => new Member(room, 'Player ' + i, undefined, human))
-  members[0].emit(room, { type: 'mic', on: true })
-  const record = members[0].attachment
-  assert.equal(Object.keys(record.calls).length, spawns.length - 1)
-  assert.ok(Buffer.byteLength(JSON.stringify(record)) < 2048)
+  const members = Array.from({ length: 20 }, (_, i) => new Member(room, 'Player ' + i, undefined, human))
+  for (const member of members) member.emit(room, { type: 'mic', on: true })
   const restored = new Room(members)
-  assert.equal(restored.members.size, spawns.length)
-  for (const member of restored.members.values()) assert.deepEqual(member.player.human, human)
-  assert.deepEqual(restored.members.get(members[0]).calls, record.calls)
+  assert.equal(restored.members.size, 20)
+  for (const socket of members) {
+    const member = restored.members.get(socket)
+    assert.deepEqual(member.player.human, human)
+    assert.ok(member.player.mic)
+    assert.equal(Object.keys(member.calls).length, 19)
+    assert.deepEqual(member.calls, socket.attachment.calls)
+    assert.ok(Buffer.byteLength(JSON.stringify(socket.attachment)) < 2048)
+  }
+})
+
+test('simultaneous voice setup for 19 peers leaves the gameplay message budget intact', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const room = new Room()
+  const speaker = new Member(room, 'Speaker')
+  const listeners = Array.from({ length: 19 }, (_, i) => new Member(room, 'Listener ' + i))
+  speaker.emit(room, { type: 'mic', on: true })
+  for (const listener of listeners) {
+    const to = listener.player.id
+    const call = speaker.attachment.calls[to]
+    for (let i = 0; i < 10; i++) {
+      speaker.emit(room, { type: 'signal', to, call, data: { candidate: i } })
+    }
+    assert.equal(listener.messages.filter((msg) => msg.type === 'signal').length, 10)
+  }
+  room.message(speaker, packPose({ ...speaker.player, x: 1.48 }))
+  assert.equal(listeners[0].messages.at(-1).x, 1.48)
+  assert.equal(speaker.readyState, 1)
+  t.mock.timers.tick(1000)
+  const to = listeners[0].player.id
+  for (let i = 0; i < 100; i++) speaker.emit(room, { type: 'signal', to, call: 'stale' })
+  assert.equal(speaker.readyState, 1)
+  speaker.emit(room, { type: 'signal', to, call: 'stale' })
+  assert.equal(speaker.code, 4002)
 })
 
 test('names are plain, bounded text and the selected color is valid', () => {
@@ -204,12 +232,16 @@ test('voice connections stay warm near the cutoff and get a fresh ID on return',
   assert.equal(b.messages.at(-1).type, 'call')
 })
 
-test('invalid joins and full rooms do not leave a ghost player', () => {
+test('20 distinct spawns fill the apartment and player 21 must wait for a vacancy', () => {
   const room = new Room()
   const bad = new Member(room, ' ')
   assert.equal(bad.code, 4000)
   const players = spawns.map((_, i) => new Member(room, 'Player ' + i))
-  assert.equal(room.members.size, spawns.length)
+  assert.equal(room.members.size, 20)
+  for (const [i, { player }] of players.entries()) {
+    assert.equal(player.x, spawns[i].x)
+    assert.equal(player.z, spawns[i].z)
+  }
   assert.equal(new Member(room, 'Extra').code, 4001)
   room.leave(players[0])
   assert.equal(new Member(room, 'Next').welcome.others.length, spawns.length - 1)

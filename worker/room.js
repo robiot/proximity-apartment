@@ -18,24 +18,31 @@ function send(ws, payload) {
 }
 
 function remember(member) {
-  const { socket, player, calls, flight, throwAt } = member
-  socket.serializeAttachment({ player, calls, flight, throwAt })
+  const { socket, player, calls, flight, throwAt, visit } = member
+  socket.serializeAttachment({ player, calls, flight, throwAt, visit })
 }
 
 function validPose(p) {
   return p && [p.x, p.z, p.yaw].every(Number.isFinite) && canWalk(p.x, p.z)
 }
 
+function activeCall(member, msg) {
+  return Number.isInteger(msg.to) && msg.call && member?.calls[msg.to] === msg.call
+}
+
 export class Room {
   members = new Map()
   departed = new WeakSet()
+  limits = new WeakMap()
 
-  constructor(sockets = []) {
+  constructor(sockets = [], analytics) {
+    this.analytics = analytics
     for (const socket of sockets) {
       const attachment = socket.deserializeAttachment()
       if (attachment && socket.readyState === 1) {
         const { player, calls, flight, throwAt } = attachment
         const member = this.add(socket, player, calls)
+        member.visit = attachment.visit
         member.throwAt = throwAt
         if (flight) this.scheduleReturn(member, flight)
       }
@@ -65,8 +72,9 @@ export class Room {
     const start = validPose(msg.resume) ? msg.resume : chooseSpawn(others)
     const player = { id, ...info, x: start.x, z: start.z, yaw: start.yaw % (2 * Math.PI), mic: false }
     const member = this.add(socket, player)
+    member.visit = this.analytics?.join(msg.visitId, player.name)
     remember(member)
-    send(socket, { type: 'welcome', player, others })
+    send(socket, { type: 'welcome', player, others, visitId: member.visit?.id })
     for (const other of this.members.values()) {
       if (other.flight) send(socket, this.throwEvent(other))
     }
@@ -74,9 +82,32 @@ export class Room {
     this.updateCalls(member)
   }
 
+  acceptMessage(socket, msg) {
+    const now = Date.now()
+    let limit = this.limits.get(socket)
+    if (!limit || now - limit.start >= 1000) {
+      limit = { start: now, count: 0 }
+      this.limits.set(socket, limit)
+    }
+    // Negotiating 19 peers at once can exceed 100 messages in a second.
+    // Reserve space for SDP and ICE per active peer, separate from gameplay.
+    if (msg?.type === 'signal' && activeCall(this.members.get(socket), msg)) {
+      limit.signals ??= new Map()
+      const count = limit.signals.get(msg.to) ?? 0
+      if (count < 10) {
+        limit.signals.set(msg.to, count + 1)
+        return true
+      }
+    }
+    if (++limit.count <= 100) return true
+    socket.close(4002, 'Too many messages')
+    return false
+  }
+
   message(socket, wire) {
     const member = this.members.get(socket)
     if (wire instanceof ArrayBuffer) {
+      if (!this.acceptMessage(socket)) return
       if (!member) return socket.close(4000, 'Join first')
       const pose = unpackPose(wire)
       if (!pose) return socket.close(1003, 'Invalid movement')
@@ -89,7 +120,7 @@ export class Room {
     } catch {
       return socket.close(1003, 'Expected JSON')
     }
-    if (!msg || typeof msg.type !== 'string') return
+    if (!this.acceptMessage(socket, msg) || !msg || typeof msg.type !== 'string') return
     if (!member) return this.join(socket, msg)
     const { player } = member
     const { id } = player
@@ -143,7 +174,7 @@ export class Room {
       }
       case 'retry':
       case 'signal': {
-        if (!Number.isInteger(msg.to) || !msg.call || member.calls[msg.to] !== msg.call) return
+        if (!activeCall(member, msg)) return
         for (const peer of this.members.values()) {
           if (peer.player.id !== msg.to) continue
           if (msg.type === 'retry') {
@@ -268,6 +299,7 @@ export class Room {
     this.departed.add(socket)
     clearTimeout(member.landing)
     this.members.delete(socket)
+    if (member.visit) this.analytics?.leave(member.visit, member.player.name)
     const { id } = member.player
     for (const peer of this.members.values()) {
       if (peer.calls[id]) {

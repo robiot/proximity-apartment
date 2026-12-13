@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Room } from './room.js'
+import { analytics } from './analytics.js'
 import { allowedOrigin, frontendRedirect } from './origin.js'
 
 export default {
@@ -27,8 +28,7 @@ export class Apartment extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
-    this.room = new Room(ctx.getWebSockets())
-    this.limits = new WeakMap()
+    this.room = new Room(ctx.getWebSockets(), analytics(ctx, env))
   }
 
   fetch() {
@@ -38,14 +38,10 @@ export class Apartment extends DurableObject {
   }
 
   webSocketMessage(socket, message) {
-    const now = Date.now()
-    let limit = this.limits.get(socket)
-    if (!limit || now - limit.start >= 1000) {
-      limit = { start: now, count: 0 }
-      this.limits.set(socket, limit)
+    if (message === 'ice' && this.room.members.has(socket)) {
+      if (!this.room.acceptMessage(socket)) return
+      return this.iceServers(socket)
     }
-    if (++limit.count > 100) return socket.close(4002, 'Too many messages')
-    if (message === 'ice' && this.room.members.has(socket)) return this.iceServers(socket)
     this.room.message(socket, message)
   }
 

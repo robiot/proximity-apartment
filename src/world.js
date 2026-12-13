@@ -57,7 +57,7 @@ export function canThrow(a, b) {
   )
 }
 
-// In the salon, spaced to leave a route through the doorway.
+// One spot per player, spread across the salon, inner hall and kitchen.
 export const spawns = [
   [1.53, 3.08, 0.014],
   [0.52, 1.83, -3.09],
@@ -71,6 +71,14 @@ export const spawns = [
   [3.95, 4.83, 1.45],
   [5.09, 4.82, 1.63],
   [5.84, 3.24, 1.22],
+  [5.36, 0.39, 1.56],
+  [6.49, -0.22, 1.25],
+  [6.45, 1.2, 1.18],
+  [5.27, 1.83, -2.68],
+  [6.64, 2.57, 0.81],
+  [6.56, 4.85, 1.54],
+  [2.26, 6.32, 0.19],
+  [1.24, 6.85, -0.26],
 ].map(([x, z, yaw]) => ({ x, z, yaw }))
 
 export function chooseSpawn(players) {

@@ -51,7 +51,7 @@ export class ApartmentClient {
 
   connect() {
     clearTimeout(this.retryTimer)
-    const url = socketURL(import.meta.env.VITE_MULTIPLAYER_URL)
+    const url = socketURL(import.meta.env?.VITE_MULTIPLAYER_URL)
     const socket = (this.socket = new WebSocket(url))
     socket.binaryType = 'arraybuffer'
     this.timeout = setTimeout(() => socket.close(), 10000)
@@ -59,7 +59,12 @@ export class ApartmentClient {
       if (socket !== this.socket) return
       const p = this.position?.airborne ? null : this.position
       socket.send(
-        JSON.stringify({ type: 'join', ...this.profile, resume: p && { x: p.x, z: p.z, yaw: p.yaw } }),
+        JSON.stringify({
+          type: 'join',
+          ...this.profile,
+          visitId: this.visitId,
+          resume: p && { x: p.x, z: p.z, yaw: p.yaw },
+        }),
       )
     }
     socket.onmessage = (event) => {
@@ -79,6 +84,7 @@ export class ApartmentClient {
         clearTimeout(this.timeout)
         this.online = true
         this.retries = 0
+        this.visitId = msg.visitId
         this.position = msg.player
         this.keepAlive = setInterval(() => this.ping(), 25000)
       }
@@ -140,6 +146,7 @@ export class ApartmentClient {
 
   disconnect() {
     this.active = false
+    this.visitId = undefined
     this.position = null
     this.retries = 0
     this.socket?.close(1000, 'Left')

@@ -3,6 +3,7 @@
   "name": "strandvagen-multiplayer",
   "main": "worker/index.js",
   "keep_vars": true,
+  "vars": { "POSTHOG_HOST": "https://us.i.posthog.com" },
   "compatibility_date": "2026-12-01",
   "durable_objects": {
     "bindings": [{ "name": "APARTMENTS", "class_name": "Apartment" }],

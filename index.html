@@ -52,7 +52,8 @@
               id="name"
               name="name"
               aria-label="Display name"
-              placeholder="Your name"
+              aria-describedby="analyticsNotice"
+              placeholder="Display name"
               maxlength="20"
               autocomplete="nickname"
               required
@@ -79,6 +80,7 @@
           <button id="enter" class="primary" disabled>
             <span id="enterLabel">Loading…</span><i data-lucide="arrow-right"></i>
           </button>
+          <small id="analyticsNotice">PostHog records your display name and playtime.</small>
           <div id="error" role="alert" hidden></div>
         </form>
       </div>
