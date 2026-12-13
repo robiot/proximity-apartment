@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Room } from './room.js'
+import { allowedOrigin } from './origin.js'
 
 // Static HTML, JS and textures are served by Workers Assets.
 export default {
@@ -9,7 +10,8 @@ export default {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
       return new Response('WebSocket required', { status: 426 })
     const origin = request.headers.get('Origin')
-    if (origin && origin !== url.origin) return new Response('Origin mismatch', { status: 403 })
+    if (!allowedOrigin(origin, url.origin, env.FRONTEND_ORIGIN))
+      return new Response('Origin mismatch', { status: 403 })
     const room = url.searchParams.get('room') || 'strandvagen'
     if (!/^[a-z0-9_-]{1,48}$/i.test(room)) return new Response('Invalid room', { status: 400 })
     return env.APARTMENTS.getByName(room).fetch(request)

@@ -2,6 +2,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "strandvagen-multiplayer",
   "main": "worker/index.js",
+  "keep_vars": true,
   "compatibility_date": "2026-12-01",
   "durable_objects": {
     "bindings": [{ "name": "APARTMENTS", "class_name": "Apartment" }],

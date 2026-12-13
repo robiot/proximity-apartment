@@ -67,6 +67,18 @@ npm run deploy
 
 The deployment includes the static site, Worker, and SQLite-backed `Apartment` Durable Object defined in [wrangler.jsonc](wrangler.jsonc). Share the resulting HTTPS link. To check the production build locally first, run `npm run build` and `npm run preview`.
 
+### Vercel frontend
+
+Import this repository into Vercel from the project root. [vercel.json](vercel.json) publishes only `dist/client`. Set this public variable before building the frontend.
+
+```dotenv
+VITE_MULTIPLAYER_URL=https://strandvagen-multiplayer.robiot.workers.dev
+```
+
+In the Cloudflare Worker’s **Settings → Variables and Secrets**, set `FRONTEND_ORIGIN` to the exact production URL Vercel assigned, including `https://` and no path. Deploy the Worker setting. Preview domains have separate origins and cannot join by default.
+
+Invites use the frontend URL. The Worker handles WebSocket connections and Durable Objects. Keep Cloudflare credentials and TURN secrets on Cloudflare. Leave both variables unset for a single Cloudflare deployment.
+
 ### Voice
 
 Microphones start off. You can listen without granting mic access. Voices pan with the view, sound muffled through walls and fade to silence at 8 metres. Microphone access needs localhost or HTTPS.

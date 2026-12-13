@@ -1,9 +1,17 @@
 import { packPose, sendEvery, unpackPose } from './protocol.js'
 
-export function roomURL() {
-  const url = new URL('/', location.origin)
-  const room = new URLSearchParams(location.search).get('room')
+export function roomURL(page = location) {
+  const url = new URL('/', page.origin)
+  const room = new URLSearchParams(page.search).get('room')
   if (room && /^[a-z0-9_-]{1,48}$/i.test(room)) url.searchParams.set('room', room)
+  return url
+}
+
+// Invites stay on the frontend. Only the socket goes to the room Worker.
+export function socketURL(server, page = location) {
+  const url = new URL('/socket', server?.trim() || page.origin)
+  url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:'
+  url.search = roomURL(page).search
   return url
 }
 
@@ -43,9 +51,7 @@ export class ApartmentClient {
 
   connect() {
     clearTimeout(this.retryTimer)
-    const url = roomURL()
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    url.pathname = '/socket'
+    const url = socketURL(import.meta.env.VITE_MULTIPLAYER_URL)
     const socket = (this.socket = new WebSocket(url))
     socket.binaryType = 'arraybuffer'
     this.timeout = setTimeout(() => socket.close(), 10000)
