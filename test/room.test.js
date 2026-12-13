@@ -1,0 +1,208 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Room } from '../worker/room.js'
+import { packPose, unpackPose, profile } from '../src/protocol.js'
+import { spawns } from '../src/world.js'
+import { defaults, encodeLook, shirtIndex } from '../src/human/settings.js'
+
+class Member {
+  readyState = 1
+  messages = []
+  serializeAttachment(value) {
+    this.attachment = structuredClone(value)
+  }
+  deserializeAttachment() {
+    return structuredClone(this.attachment)
+  }
+  send(data) {
+    this.messages.push(typeof data === 'string' ? JSON.parse(data) : unpackPose(data))
+  }
+  close(code) {
+    this.code = code
+    this.readyState = 3
+  }
+  emit(room, payload) {
+    room.message(this, JSON.stringify(payload))
+  }
+  constructor(room, name, resume, human) {
+    this.emit(room, { type: 'join', name, color: 0, resume, human })
+    this.welcome = this.messages.shift()
+    this.player = this.welcome?.player
+  }
+}
+
+test('robots and customized humans see the same outfits across a room wake', () => {
+  const room = new Room()
+  const a = new Member(room, 'Robot')
+  const human = encodeLook({ ...defaults, hairStyle: 2, height: 155, shirtTone: 6 })
+  const b = new Member(room, 'Human', undefined, human)
+  assert.equal('human' in b.welcome.others[0], false)
+  assert.deepEqual(b.player.human, human)
+  assert.deepEqual(a.messages.pop().player.human, human)
+  human[shirtIndex] = 4
+  const change = { type: 'profile', name: 'New name', color: 0, human }
+  b.emit(room, change)
+  assert.deepEqual(a.messages.pop(), { ...change, id: b.player.id })
+  b.emit(room, change)
+  b.emit(room, { ...change, human: encodeLook({ ...defaults, height: 200 }) })
+  b.emit(room, { ...change, human: null })
+  a.emit(room, change)
+  assert.equal(a.messages.length + b.messages.length, 0)
+  const restored = new Room([a, b])
+  const c = new Member(restored, 'Late arrival')
+  assert.deepEqual(c.welcome.others.find((p) => p.id === b.player.id).human, human)
+  assert.equal(new Member(restored, 'Invalid', undefined, human.slice(1)).code, 4000)
+  assert.equal(restored.members.size, 3)
+})
+
+test('a full room of human profiles fits in the individual hibernation attachments', () => {
+  const room = new Room()
+  const human = encodeLook(defaults)
+  const members = spawns.map((_, i) => new Member(room, 'Player ' + i, undefined, human))
+  members[0].emit(room, { type: 'mic', on: true })
+  const record = members[0].attachment
+  assert.equal(Object.keys(record.calls).length, spawns.length - 1)
+  assert.ok(Buffer.byteLength(JSON.stringify(record)) < 2048)
+  const restored = new Room(members)
+  assert.equal(restored.members.size, spawns.length)
+  for (const member of restored.members.values()) assert.deepEqual(member.player.human, human)
+  assert.deepEqual(restored.members.get(members[0]).calls, record.calls)
+})
+
+test('names are plain, bounded text and the selected color is valid', () => {
+  assert.equal(profile(' \u200B ', 0), null)
+  assert.equal(profile({}, 1), null)
+  assert.equal(profile('a'.repeat(21), 0), null)
+  assert.equal(profile('Elliot', 7), null)
+  assert.deepEqual(profile('  Zoë    Lind  ', 4), { name: 'Zoë Lind', color: 4 })
+})
+
+test('new arrivals see the latest pose and profile, including after hibernation', () => {
+  const room = new Room()
+  const a = new Member(room, 'Anna')
+  const b = new Member(room, 'Bo')
+  assert.equal(a.welcome.others.length, 0)
+  assert.equal(b.welcome.others[0].name, 'Anna')
+  assert.notEqual(a.player.id, b.player.id)
+  assert.notEqual(a.player.x, b.player.x)
+  assert.deepEqual(a.messages.pop(), { type: 'arrive', player: b.player })
+  a.emit(room, { type: 'profile', name: 'Alex', color: 2 })
+  assert.deepEqual(b.messages.pop(), { type: 'profile', id: a.player.id, name: 'Alex', color: 2 })
+  const pose = { ...a.player, z: a.player.z - 0.18, yaw: -3.12 }
+  room.message(a, packPose(pose, b.player.id))
+  assert.deepEqual(b.messages.pop(), unpackPose(packPose(pose, a.player.id)))
+  assert.equal(a.messages.length, 0)
+  const restored = new Room([a, b])
+  const c = new Member(restored, 'Cleo')
+  assert.equal(c.welcome.others[0].name, 'Alex')
+  assert.equal(c.welcome.others[0].z, pose.z)
+  restored.leave(b)
+  assert.deepEqual(c.messages.pop(), { type: 'depart', id: b.player.id })
+  assert.equal(restored.members.size, 2)
+})
+
+test('movement stays in bounds, small, delta-only, and player IDs come from the socket', () => {
+  const room = new Room()
+  const a = new Member(room, 'Anna')
+  const b = new Member(room, 'Bo')
+  const packet = packPose({ ...a.player, x: 1.48 }, b.player.id)
+  assert.equal(packet.byteLength, 8)
+  room.message(a, packet)
+  room.message(a, packet)
+  assert.equal(b.messages.length, 1)
+  assert.equal(b.messages[0].id, a.player.id)
+  for (const x of [2.75, 14, 90]) {
+    room.message(a, packPose({ ...a.player, x }))
+    assert.equal(a.messages.pop().type, 'correct')
+  }
+  assert.equal(b.messages.length, 1)
+  assert.equal(unpackPose(new ArrayBuffer(4)), null)
+})
+
+test('a short move into furniture is corrected at normal walking speed', () => {
+  const room = new Room()
+  const start = { x: 1.42, z: 0.75, yaw: 0 }
+  const a = new Member(room, 'Anna', start)
+  room.message(a, packPose({ ...start, x: 1.22 }))
+  assert.deepEqual(a.messages.pop(), { type: 'correct', x: start.x, z: start.z })
+})
+
+test('the first close after hibernation clears calls and announces departure once', () => {
+  const room = new Room()
+  const a = new Member(room, 'Anna')
+  const b = new Member(room, 'Bo')
+  a.emit(room, { type: 'mic', on: true })
+  assert.ok(b.attachment.calls[a.player.id])
+  a.close(1000)
+  const restored = new Room([b])
+  restored.leave(a)
+  restored.leave(a)
+  assert.deepEqual(b.attachment.calls, {})
+  assert.deepEqual(
+    b.messages.filter((m) => m.type === 'depart'),
+    [{ type: 'depart', id: a.player.id }],
+  )
+})
+
+test('only nearby voice pairs exchange WebRTC signaling and muting tears down a pair', () => {
+  let room = new Room()
+  const a = new Member(room, 'A')
+  const b = new Member(room, 'B')
+  const c = new Member(room, 'C', { x: 8.925, z: 11.725, yaw: 0 })
+  a.emit(room, { type: 'mic', on: true })
+  const first = a.messages.at(-1)
+  const second = b.messages.at(-1)
+  assert.equal(first.type, 'call')
+  assert.equal(first.call, second.call)
+  assert.notEqual(first.offer, second.offer)
+  assert.equal(c.messages.at(-1).type, 'mic')
+  room = new Room([a, b, c])
+  const data = { candidate: { candidate: 'candidate' } }
+  const signal = { type: 'signal', to: b.player.id, call: first.call, data }
+  c.emit(room, signal)
+  a.emit(room, { ...signal, to: c.player.id })
+  assert.equal(b.messages.at(-1).type, 'call')
+  assert.equal(c.messages.at(-1).type, 'mic')
+  a.emit(room, signal)
+  assert.deepEqual(b.messages.pop(), { type: 'signal', id: a.player.id, call: first.call, data })
+  b.emit(room, { type: 'mic', on: true })
+  a.emit(room, { type: 'mic', on: false })
+  assert.equal(b.messages.at(-1).type, 'mic')
+  b.emit(room, { type: 'mic', on: false })
+  assert.deepEqual(a.messages.at(-1), { type: 'end', id: b.player.id })
+  a.emit(room, signal)
+  assert.equal(b.messages.at(-1).type, 'end')
+})
+
+test('voice connections stay warm near the cutoff and get a fresh ID on return', () => {
+  const room = new Room()
+  const a = new Member(room, 'A')
+  const b = new Member(room, 'B')
+  a.emit(room, { type: 'mic', on: true })
+  const call = a.messages.at(-1).call
+  const member = room.members.get(b)
+  const distance = (d) => {
+    member.player.x = a.player.x + d
+    member.player.z = a.player.z
+    room.updateCalls(member)
+    return member.calls[a.player.id]
+  }
+  assert.equal(distance(9.5), call)
+  assert.equal(distance(10.1), undefined)
+  assert.equal(distance(9.5), undefined)
+  const next = distance(8.8)
+  assert.ok(next && next !== call)
+  a.emit(room, { type: 'signal', call, to: b.player.id, data: { restart: true } })
+  assert.equal(b.messages.at(-1).type, 'call')
+})
+
+test('invalid joins and full rooms do not leave a ghost player', () => {
+  const room = new Room()
+  const bad = new Member(room, ' ')
+  assert.equal(bad.code, 4000)
+  const players = spawns.map((_, i) => new Member(room, 'Player ' + i))
+  assert.equal(room.members.size, spawns.length)
+  assert.equal(new Member(room, 'Extra').code, 4001)
+  room.leave(players[0])
+  assert.equal(new Member(room, 'Next').welcome.others.length, spawns.length - 1)
+})

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#1c1613" />
+    <link rel="icon" href="/monogram.svg" />
+    <link rel="preload" as="image" href="/maps/evening.webp" />
+    <link rel="preload" as="image" href="/maps/silk.webp" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/human/editor.css" />
+    <title>Strandvägen · Multiplayer apartment</title>
+  </head>
+  <body>
+    <main id="viewport" aria-label="Apartment"></main>
+    <div id="labels"></div>
+    <div class="shade"></div>
+    <header>
+      <div id="location" hidden>
+        <img src="/monogram.svg" alt="" />
+        <div><small>Strandvägen</small><span id="room">Piano salon</span></div>
+      </div>
+      <nav aria-label="Apartment controls">
+        <button id="people" class="glass" aria-label="Players" title="Players" hidden>
+          <i data-lucide="users"></i><span id="count">1</span>
+        </button>
+        <button id="invite" class="glass"><i data-lucide="link-2"></i>Invite</button>
+        <button id="help" class="glass round" title="Controls (?)" aria-label="Controls">
+          <i data-lucide="circle-help"></i>
+        </button>
+        <button id="expand" class="glass round" title="Full screen" aria-label="Full screen">
+          <i data-lucide="maximize"></i>
+        </button>
+      </nav>
+    </header>
+    <section id="lobby" aria-labelledby="title">
+      <div class="intro">
+        <div class="address"><img src="/monogram.svg" alt="" />Stockholm</div>
+        <h1 id="title">Strandvägen</h1>
+        <form id="join">
+          <div id="avatarType" role="group" aria-label="Character">
+            <button type="button" id="robot" aria-pressed="true" disabled>
+              <i data-lucide="bot"></i>Robot
+            </button>
+            <button type="button" id="human" aria-pressed="false" disabled>
+              <i data-lucide="person-standing"></i>Human
+            </button>
+          </div>
+          <label class="field">
+            <i data-lucide="user-round"></i>
+            <input
+              id="name"
+              name="name"
+              aria-label="Display name"
+              placeholder="Your name"
+              maxlength="20"
+              autocomplete="nickname"
+              required
+            />
+          </label>
+          <button
+            type="button"
+            id="startMic"
+            role="switch"
+            aria-checked="false"
+            aria-label="Join with microphone on"
+          >
+            <i data-lucide="mic-off"></i>
+            <span
+              ><strong id="startState">Microphone off</strong><small>Proximity voice chat</small></span
+            >
+            <span class="switch"></span>
+          </button>
+          <button id="enter" class="primary" disabled>
+            <span id="enterLabel">Loading…</span><i data-lucide="arrow-right"></i>
+          </button>
+          <div id="error" role="alert" hidden></div>
+        </form>
+      </div>
+      <div id="outfit" class="glass">
+        <i data-lucide="shirt"></i>
+        <div id="colors" class="colors" role="group" aria-label="Hoodie color"></div>
+        <button id="customize" hidden>
+          <i data-lucide="sliders-horizontal"></i><span>Customize</span>
+        </button>
+      </div>
+    </section>
+    <section id="designer" aria-label="Character editor" hidden>
+      <div id="modelStage" aria-label="Character preview">
+        <div id="studioTop">
+          <button class="round glass" id="cancelLook" aria-label="Cancel changes" title="Cancel (Esc)">
+            <i data-lucide="x"></i>
+          </button>
+          <div class="glass studioGroup" role="group" aria-label="Camera">
+            <button id="headView" aria-pressed="true"><i data-lucide="scan-face"></i>Head</button>
+            <button id="bodyView" aria-pressed="false">
+              <i data-lucide="person-standing"></i>Full body
+            </button>
+          </div>
+          <div class="glass studioGroup" id="edits">
+            <button id="undo" aria-label="Undo" title="Undo"><i data-lucide="undo-2"></i></button>
+            <button id="redo" aria-label="Redo" title="Redo"><i data-lucide="redo-2"></i></button>
+          </div>
+        </div>
+        <div id="studioBottom">
+          <div class="studioGroup glass" role="group" aria-label="Animation">
+            <button id="walkPreview" aria-pressed="false" title="Preview walk">
+              <i data-lucide="footprints"></i>Walk
+            </button>
+            <button id="runPreview" aria-pressed="false" title="Preview run">
+              <i data-lucide="activity"></i>Run
+            </button>
+            <button id="wavePreview" title="Wave" aria-label="Wave"><i data-lucide="hand"></i></button>
+          </div>
+          <div class="studioGroup glass" id="zoomTools">
+            <button id="zoomOut" aria-label="Zoom out" title="Zoom out">
+              <i data-lucide="minus"></i>
+            </button>
+            <button id="centerView" aria-label="Reset view" title="Reset view">
+              <i data-lucide="scan"></i>
+            </button>
+            <button id="zoomIn" aria-label="Zoom in" title="Zoom in"><i data-lucide="plus"></i></button>
+          </div>
+        </div>
+      </div>
+      <aside id="tuning">
+        <div class="studioTitle">
+          <h2>Customize</h2>
+          <button id="importLook" title="Open Forma settings or GLB" aria-label="Open Forma file">
+            <i data-lucide="folder-open"></i>
+          </button>
+          <input
+            type="file"
+            id="lookFile"
+            accept=".glb,.json,application/json,model/gltf-binary"
+            hidden
+          />
+          <button id="exportLook" title="Save Forma settings" aria-label="Save Forma settings">
+            <i data-lucide="download"></i>
+          </button>
+        </div>
+        <div id="editTabs" role="group" aria-label="Appearance">
+          <button aria-pressed="true" data-tab="Face"><i data-lucide="scan-face"></i>Face</button>
+          <button aria-pressed="false" data-tab="Body"><i data-lucide="person-standing"></i>Body</button>
+          <button aria-pressed="false" data-tab="Style"><i data-lucide="shirt"></i>Style</button>
+        </div>
+        <div id="editFields"></div>
+        <div class="studioFooter">
+          <button id="resetLook" title="Reset character"><i data-lucide="rotate-ccw"></i>Reset</button>
+          <button id="shuffleLook"><i data-lucide="shuffle"></i>Randomize</button>
+          <button id="doneLook" class="primary"><i data-lucide="check"></i>Done</button>
+        </div>
+      </aside>
+    </section>
+    <div id="hud" hidden>
+      <div id="connection" role="status" hidden>Reconnecting…</div>
+      <div id="controlHint"></div>
+      <div id="joystick" aria-label="Drag to walk"><div></div></div>
+      <div id="dock" class="glass">
+        <button
+          id="mic"
+          aria-label="Turn on microphone"
+          aria-pressed="false"
+          title="Turn on microphone (M)"
+        >
+          <i data-lucide="mic-off"></i><span>Mic off</span>
+        </button>
+        <button id="wave" aria-label="Wave" title="Wave (Space)"><i data-lucide="hand"></i></button>
+        <button id="view" aria-label="First person" title="First person (V)">
+          <i data-lucide="eye"></i>
+        </button>
+        <span class="divider"></span>
+        <button id="settings" title="Settings" aria-label="Settings">
+          <i data-lucide="settings-2"></i>
+        </button>
+        <button id="leave" title="Leave apartment" aria-label="Leave apartment">
+          <i data-lucide="log-out"></i>
+        </button>
+      </div>
+      <button id="mini" title="Floor plan (P)" aria-label="Floor plan">
+        <svg aria-hidden="true"></svg>
+      </button>
+      <aside id="stats" class="glass" hidden></aside>
+    </div>
+    <dialog id="panel" aria-labelledby="panelTitle">
+      <div class="panelHeading">
+        <h2 id="panelTitle"></h2>
+        <button id="close" class="round" aria-label="Close"><i data-lucide="x"></i></button>
+      </div>
+      <section id="instructions" hidden>
+        <dl class="keys">
+          <dt>Walk</dt>
+          <dd>WASD or tap the floor</dd>
+          <dt>Look around</dt>
+          <dd>Drag or use ← →</dd>
+          <dt>Run</dt>
+          <dd>Hold Shift</dd>
+          <dt>Microphone</dt>
+          <dd>M</dd>
+          <dt>Wave</dt>
+          <dd>Space</dd>
+          <dt>Switch view</dt>
+          <dd>V or scroll</dd>
+          <dt>Floor plan</dt>
+          <dd>P</dd>
+          <dt>Performance</dt>
+          <dd>F</dd>
+        </dl>
+        <dl class="touch">
+          <dt>Walk</dt>
+          <dd>Use the stick or tap</dd>
+          <dt>Look around</dt>
+          <dd>Drag the view</dd>
+          <dt>Choose a room</dt>
+          <dd>Tap the map</dd>
+          <dt>Mute a player</dt>
+          <dd>Tap the player count</dd>
+        </dl>
+        <p>Voices fade with distance. Use headphones to prevent echo.</p>
+        <details>
+          <summary>Artwork and photography</summary>
+          <p>
+            <a
+              href="https://commons.wikimedia.org/wiki/File:View_of_Stockholm-201185.jpg"
+              target="_blank"
+              rel="noopener"
+              >View of Stockholm-201185.jpg</a
+            >
+            by Jonatan Svensson Glad, Wikimedia Commons. Day and dusk adaptations under
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener"
+              >CC BY-SA 4.0</a
+            >.
+          </p>
+          <p>
+            Art and carpet from The Metropolitan Museum of Art. Wood and marble textures from Poly Haven.
+          </p>
+        </details>
+      </section>
+      <section id="participants" hidden></section>
+      <section id="preferences" hidden>
+        <form id="profile">
+          <label for="nickname">Display name</label>
+          <input id="nickname" maxlength="20" required autocomplete="nickname" />
+          <span id="shirtLabel">Hoodie</span>
+          <div id="shirts" class="colors" role="group" aria-label="Hoodie color"></div>
+          <div id="tshirts" class="colors" role="group" aria-label="T-shirt color" hidden></div>
+          <span>Lighting</span>
+          <div id="lighting" role="group" aria-label="Lighting">
+            <button type="button" data-time="0"><i data-lucide="sun"></i>Day</button>
+            <button type="button" data-time="1"><i data-lucide="sunset"></i>Dusk</button>
+            <button type="button" data-time="2"><i data-lucide="moon"></i>Night</button>
+          </div>
+          <button class="primary">Save</button>
+        </form>
+      </section>
+      <section id="floorPlan" hidden>
+        <svg aria-label="Apartment floor plan"></svg>
+        <p>Choose a room to walk there.</p>
+      </section>
+      <section id="share" hidden>
+        <input id="link" aria-label="Apartment link" readonly />
+      </section>
+    </dialog>
+    <div id="toast" class="glass" role="status" hidden></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

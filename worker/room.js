@@ -1,0 +1,193 @@
+import { packPose, profile, unpackPose } from '../src/protocol.js'
+import { shirtIndex } from '../src/human/settings.js'
+import { canWalk, chooseSpawn, clearLine, runSpeed, spawns, voiceRange } from '../src/world.js'
+
+function send(ws, payload) {
+  if (ws.readyState !== 1) return
+  ws.send(
+    typeof payload === 'string' || payload instanceof ArrayBuffer ? payload : JSON.stringify(payload),
+  )
+}
+
+function remember(member) {
+  const { socket, player, calls } = member
+  socket.serializeAttachment({ player, calls })
+}
+
+function validPose(p) {
+  return p && [p.x, p.z, p.yaw].every(Number.isFinite) && canWalk(p.x, p.z)
+}
+
+export class Room {
+  members = new Map()
+  departed = new WeakSet()
+
+  constructor(sockets = []) {
+    for (const socket of sockets) {
+      const attachment = socket.deserializeAttachment()
+      if (attachment && socket.readyState === 1) this.add(socket, attachment.player, attachment.calls)
+    }
+  }
+
+  add(socket, player, calls = {}) {
+    const member = { socket, player, calls, updated: Date.now(), allowance: 1, waveAt: 0 }
+    this.members.set(socket, member)
+    return member
+  }
+
+  broadcast(except, payload) {
+    const wire = payload instanceof ArrayBuffer ? payload : JSON.stringify(payload)
+    for (const socket of this.members.keys()) if (socket !== except) send(socket, wire)
+  }
+
+  join(socket, msg) {
+    const info = profile(msg.name, msg.color, msg.human)
+    if (!info || msg.type !== 'join') return socket.close(4000, 'Invalid profile')
+    if (this.members.size >= spawns.length) return socket.close(4001, 'Apartment full')
+    const others = Array.from(this.members.values(), (m) => m.player)
+    let id
+    do {
+      id = crypto.getRandomValues(new Uint16Array(1))[0]
+    } while (!id || others.some((p) => p.id === id))
+    const start = validPose(msg.resume) ? msg.resume : chooseSpawn(others)
+    const player = { id, ...info, x: start.x, z: start.z, yaw: start.yaw % (2 * Math.PI), mic: false }
+    const member = this.add(socket, player)
+    remember(member)
+    send(socket, { type: 'welcome', player, others })
+    this.broadcast(socket, { type: 'arrive', player })
+    this.updateCalls(member)
+  }
+
+  message(socket, wire) {
+    const member = this.members.get(socket)
+    if (wire instanceof ArrayBuffer) {
+      if (!member) return socket.close(4000, 'Join first')
+      const pose = unpackPose(wire)
+      if (!pose) return socket.close(1003, 'Invalid movement')
+      return this.move(member, pose)
+    }
+    if (typeof wire !== 'string' || wire.length > 8192) return socket.close(1009, 'Message too large')
+    let msg
+    try {
+      msg = JSON.parse(wire)
+    } catch {
+      return socket.close(1003, 'Expected JSON')
+    }
+    if (!msg || typeof msg.type !== 'string') return
+    if (!member) return this.join(socket, msg)
+    const { player } = member
+    const { id } = player
+    switch (msg.type) {
+      case 'mic':
+        if (typeof msg.on !== 'boolean' || msg.on === player.mic) return
+        player.mic = msg.on
+        remember(member)
+        this.broadcast(socket, { type: 'mic', id, on: player.mic })
+        this.updateCalls(member)
+        break
+      case 'profile': {
+        const next = profile(msg.name, msg.color, msg.human)
+        if (!next || Boolean(next.human) !== Boolean(player.human)) return
+        // Only the shirt can be recolored in the room. Changing shape
+        // would require every peer to rebuild the mesh and skeleton.
+        if (next.human?.some((value, i) => i !== shirtIndex && value !== player.human[i])) return
+        if (
+          next.name === player.name &&
+          next.color === player.color &&
+          next.human?.[shirtIndex] === player.human?.[shirtIndex]
+        )
+          return
+        Object.assign(player, next)
+        remember(member)
+        this.broadcast(socket, { type: 'profile', id, ...next })
+        break
+      }
+      case 'wave': {
+        const now = Date.now()
+        if (now - member.waveAt < 1300) return
+        member.waveAt = now
+        this.broadcast(socket, { type: 'wave', id })
+        break
+      }
+      case 'signal': {
+        if (!Number.isInteger(msg.to) || !msg.call || member.calls[msg.to] !== msg.call) return
+        for (const peer of this.members.values()) {
+          if (peer.player.id !== msg.to) continue
+          send(peer.socket, { type: 'signal', id, call: msg.call, data: msg.data })
+          return
+        }
+        break
+      }
+    }
+  }
+
+  move(member, pose) {
+    const { player, socket } = member
+    const now = Date.now()
+    const distance = Math.hypot(pose.x - player.x, pose.z - player.z)
+    // Account for jitter without accumulating unlimited travel credit while idle.
+    member.allowance = Math.min(1, member.allowance + (now - member.updated) * runSpeed * 0.00112)
+    member.updated = now
+    if (
+      !validPose(pose) ||
+      distance > member.allowance ||
+      (distance > 0.31 && !clearLine(player, pose))
+    ) {
+      send(socket, { type: 'correct', x: player.x, z: player.z })
+      return
+    }
+    if (!distance && player.yaw === pose.yaw) return
+    member.allowance -= distance
+    player.x = pose.x
+    player.z = pose.z
+    player.yaw = pose.yaw
+    remember(member)
+    this.broadcast(socket, packPose(player, player.id))
+    if (distance) this.updateCalls(member)
+  }
+
+  // A pair negotiates only when someone has a live mic. Connect before
+  // voices become audible, with extra slack on exit to avoid ICE churn.
+  updateCalls(member) {
+    const a = member.player
+    for (const peer of this.members.values()) {
+      if (peer === member) continue
+      const b = peer.player
+      const active = member.calls[b.id]
+      const connect =
+        (a.mic || b.mic) && Math.hypot(a.x - b.x, a.z - b.z) < voiceRange + (active ? 2 : 1)
+      if (connect === Boolean(active)) continue
+      if (connect) {
+        const call = crypto.randomUUID()
+        member.calls[b.id] = peer.calls[a.id] = call
+        send(member.socket, { type: 'call', id: b.id, call, offer: true })
+        send(peer.socket, { type: 'call', id: a.id, call, offer: false })
+      } else {
+        delete member.calls[b.id]
+        delete peer.calls[a.id]
+        send(member.socket, { type: 'end', id: b.id })
+        send(peer.socket, { type: 'end', id: a.id })
+      }
+      remember(member)
+      remember(peer)
+    }
+  }
+
+  leave(socket) {
+    // A socket that wakes a hibernating object on close may already be
+    // absent from getWebSockets(). The close event still has its attachment.
+    if (this.departed.has(socket)) return
+    const member = this.members.get(socket) ?? socket.deserializeAttachment()
+    if (!member) return
+    this.departed.add(socket)
+    this.members.delete(socket)
+    const { id } = member.player
+    for (const peer of this.members.values()) {
+      if (peer.calls[id]) {
+        delete peer.calls[id]
+        remember(peer)
+      }
+    }
+    this.broadcast(socket, { type: 'depart', id })
+  }
+}

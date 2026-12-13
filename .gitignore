@@ -1,0 +1,21 @@
+node_modules
+dist
+.DS_Store
+.wrangler
+
+# Local credentials and deployment settings
+.dev.vars*
+.env*
+!.dev.vars.example
+.npmrc
+.netrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.log
+.secrets/
+secrets.*
+credentials.*
+service-account*.json

@@ -1,0 +1,125 @@
+import { packPose, sendEvery, unpackPose } from './protocol.js'
+
+export function roomURL() {
+  const url = new URL('/', location.origin)
+  const room = new URLSearchParams(location.search).get('room')
+  if (room && /^[a-z0-9_-]{1,48}$/i.test(room)) url.searchParams.set('room', room)
+  return url
+}
+
+export class ApartmentClient {
+  retries = 0
+  online = false
+  active = false
+  sentAt = -Infinity
+  constructor(handlers) {
+    this.handlers = handlers
+    window.addEventListener('online', () => {
+      if (this.active && !this.socket) this.connect()
+    })
+  }
+
+  join(profile) {
+    this.profile = profile
+    this.active = true
+    this.connect()
+  }
+
+  connect() {
+    clearTimeout(this.retryTimer)
+    const url = roomURL()
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    url.pathname = '/socket'
+    const socket = (this.socket = new WebSocket(url))
+    socket.binaryType = 'arraybuffer'
+    this.timeout = setTimeout(() => socket.close(), 10000)
+    socket.onopen = () => {
+      if (socket !== this.socket) return
+      const p = this.position
+      socket.send(
+        JSON.stringify({ type: 'join', ...this.profile, resume: p && { x: p.x, z: p.z, yaw: p.yaw } }),
+      )
+    }
+    socket.onmessage = (event) => {
+      if (socket !== this.socket) return
+      this.received = Date.now()
+      if (event.data === 'pong') return
+      if (event.data instanceof ArrayBuffer) {
+        const pose = unpackPose(event.data)
+        if (pose) this.handlers.move(pose)
+        return
+      }
+      const msg = JSON.parse(event.data)
+      if (msg.type === 'welcome') {
+        clearTimeout(this.timeout)
+        this.online = true
+        this.retries = 0
+        this.position = msg.player
+        this.keepAlive = setInterval(() => {
+          if (Date.now() - this.received > 75000) socket.close()
+          else this.send('ping')
+        }, 25000)
+      }
+      this.handlers.message(msg)
+    }
+    socket.onclose = (event) => {
+      if (socket !== this.socket) return
+      this.reset()
+      if (!this.active) return
+      if (event.code >= 4000 || !this.position) {
+        this.disconnect()
+        this.handlers.failed(
+          event.code === 4001 ? 'Apartment full. Try again later.' : 'Couldn’t join. Try again.',
+        )
+        return
+      }
+      this.handlers.interrupted()
+      const delay = Math.min(12000, 500 * 2 ** this.retries++) + Math.random() * 400
+      this.retryTimer = setTimeout(() => this.connect(), delay)
+    }
+  }
+
+  send(data) {
+    if (!this.online || this.socket?.readyState !== WebSocket.OPEN) return
+    this.socket.send(
+      typeof data === 'string' || data instanceof ArrayBuffer ? data : JSON.stringify(data),
+    )
+  }
+
+  // Send changes only. A trailing packet ensures the resting pose always arrives.
+  move(pose) {
+    this.position = pose
+    if (!this.online || this.flushTimer) return
+    const wait = this.sentAt + sendEvery - performance.now()
+    if (wait > 0 || this.socket.bufferedAmount > 2048) {
+      this.flushTimer = setTimeout(
+        () => {
+          this.flushTimer = null
+          this.move(this.position)
+        },
+        Math.max(8, wait),
+      )
+      return
+    }
+    this.sentAt = performance.now()
+    this.send(packPose(pose))
+  }
+
+  reset() {
+    this.socket = null
+    this.online = false
+    clearInterval(this.keepAlive)
+    clearTimeout(this.timeout)
+    clearTimeout(this.retryTimer)
+    clearTimeout(this.flushTimer)
+    this.flushTimer = null
+  }
+
+  disconnect() {
+    this.active = false
+    this.position = null
+    this.retries = 0
+    this.socket?.close(1000, 'Left')
+    this.reset()
+  }
+}
