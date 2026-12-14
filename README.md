@@ -1,6 +1,6 @@
 # Astra House
 
-[Open the live apartment](https://astra-house-tawny.vercel.app/) · Select **Invite** to copy the link for friends. Anyone with the link can join.
+[Open the live apartment](https://astrahouse.vercel.app/) · Select **Invite** to copy the link for friends. Anyone with the link can join.
 
 Explore the 12 rooms of apartment version 1 together. The scene from `../apartment/version1`, furniture and artwork are included here. Doors along walking routes stay open.
 
